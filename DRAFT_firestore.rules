@@ -1,0 +1,271 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'preferredTheme',
+          'soundEnabled', 'notificationsEnabled', 'stats',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'photoURL', 'preferredTheme',
+          'soundEnabled', 'notificationsEnabled', 'stats',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512))
+        && data.preferredTheme is string && data.preferredTheme in ['walnut', 'marble', 'gold']
+        && data.soundEnabled is bool
+        && data.notificationsEnabled is bool
+        && data.stats is map
+        && data.stats.keys().hasAll(['wins', 'losses', 'draws', 'gamesPlayed'])
+        && data.stats.keys().hasOnly(['wins', 'losses', 'draws', 'gamesPlayed'])
+        && data.stats.wins is number && data.stats.wins >= 0
+        && data.stats.losses is number && data.stats.losses >= 0
+        && data.stats.draws is number && data.stats.draws >= 0
+        && data.stats.gamesPlayed is number && data.stats.gamesPlayed >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChessGame(data, gameId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'mode', 'difficulty', 'playerColor',
+          'fen', 'pgn', 'turn', 'status', 'result', 'resultReason',
+          'moveCount', 'moves', 'whiteAccuracy', 'blackAccuracy',
+          'whiteTimeLeft', 'blackTimeLeft', 'timeControl',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'mode', 'difficulty', 'playerColor',
+          'fen', 'pgn', 'turn', 'status', 'result', 'resultReason',
+          'moveCount', 'moves', 'whiteAccuracy', 'blackAccuracy',
+          'whiteTimeLeft', 'blackTimeLeft', 'timeControl',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == gameId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.mode is string && data.mode in ['ai', 'learning', 'local']
+        && data.difficulty is string && data.difficulty in ['beginner', 'intermediate', 'advanced', 'master']
+        && data.playerColor is string && data.playerColor in ['w', 'b']
+        && data.fen is string && data.fen.size() >= 10 && data.fen.size() <= 120
+        && data.pgn is string && data.pgn.size() <= 12000
+        && data.turn is string && data.turn in ['w', 'b']
+        && data.status is string && data.status in ['active', 'completed']
+        && data.result is string && data.result in ['ongoing', 'white_win', 'black_win', 'draw']
+        && data.resultReason is string && data.resultReason.size() <= 60
+        && data.moveCount is number && data.moveCount >= 0 && data.moveCount <= 400
+        && data.moves is list && data.moves.size() <= 400
+        && (data.moves.size() == 0 || data.moves[0] is map)
+        && data.whiteAccuracy is number && data.whiteAccuracy >= 0 && data.whiteAccuracy <= 100
+        && data.blackAccuracy is number && data.blackAccuracy >= 0 && data.blackAccuracy <= 100
+        && data.whiteTimeLeft is number && data.whiteTimeLeft >= 0
+        && data.blackTimeLeft is number && data.blackTimeLeft >= 0
+        && data.timeControl is string && data.timeControl.size() <= 24
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOnlineMatch(data, matchId) {
+      return data.keys().hasAll([
+          'id', 'inviteCode', 'hostId', 'hostName', 'guestId', 'guestName',
+          'whitePlayerId', 'blackPlayerId', 'whitePlayerName', 'blackPlayerName',
+          'participantIds', 'fen', 'pgn', 'turn', 'status', 'result', 'resultReason',
+          'lastMoveFrom', 'lastMoveTo', 'lastMoveSan', 'lastMoveBy',
+          'moveCount', 'moves', 'timeControl', 'whiteTimeLeft', 'blackTimeLeft',
+          'drawOfferBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'inviteCode', 'hostId', 'hostName', 'guestId', 'guestName',
+          'whitePlayerId', 'blackPlayerId', 'whitePlayerName', 'blackPlayerName',
+          'participantIds', 'fen', 'pgn', 'turn', 'status', 'result', 'resultReason',
+          'lastMoveFrom', 'lastMoveTo', 'lastMoveSan', 'lastMoveBy',
+          'moveCount', 'moves', 'timeControl', 'whiteTimeLeft', 'blackTimeLeft',
+          'drawOfferBy', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == matchId && isValidId(data.id)
+        && data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 16 && data.inviteCode.matches('^[a-zA-Z0-9\\-]+$')
+        && data.hostId is string && isValidId(data.hostId)
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 80
+        && data.guestId is string && data.guestId.size() <= 128
+        && data.guestName is string && data.guestName.size() <= 80
+        && data.whitePlayerId is string && data.whitePlayerId.size() <= 128
+        && data.blackPlayerId is string && data.blackPlayerId.size() <= 128
+        && data.whitePlayerName is string && data.whitePlayerName.size() <= 80
+        && data.blackPlayerName is string && data.blackPlayerName.size() <= 80
+        && data.participantIds is list && data.participantIds.size() >= 1 && data.participantIds.size() <= 2
+        && data.participantIds[0] is string
+        && data.fen is string && data.fen.size() >= 10 && data.fen.size() <= 120
+        && data.pgn is string && data.pgn.size() <= 12000
+        && data.turn is string && data.turn in ['w', 'b']
+        && data.status is string && data.status in ['waiting', 'active', 'completed']
+        && data.result is string && data.result in ['ongoing', 'white_win', 'black_win', 'draw']
+        && data.resultReason is string && data.resultReason.size() <= 60
+        && data.lastMoveFrom is string && data.lastMoveFrom.size() <= 4
+        && data.lastMoveTo is string && data.lastMoveTo.size() <= 4
+        && data.lastMoveSan is string && data.lastMoveSan.size() <= 16
+        && data.lastMoveBy is string && data.lastMoveBy.size() <= 128
+        && data.moveCount is number && data.moveCount >= 0 && data.moveCount <= 400
+        && data.moves is list && data.moves.size() <= 400
+        && (data.moves.size() == 0 || data.moves[0] is map)
+        && data.timeControl is string && data.timeControl.size() <= 24
+        && data.whiteTimeLeft is number && data.whiteTimeLeft >= 0
+        && data.blackTimeLeft is number && data.blackTimeLeft >= 0
+        && data.drawOfferBy is string && data.drawOfferBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'photoURL', 'preferredTheme',
+          'soundEnabled', 'notificationsEnabled', 'stats', 'updatedAt'
+        ]);
+    }
+
+    match /games/{gameId} {
+      allow get: if isSignedIn() && isValidId(gameId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(gameId)
+        && isValidChessGame(incoming(), gameId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(gameId)
+        && isValidChessGame(incoming(), gameId)
+        && existing().ownerId == request.auth.uid
+        && existing().status == 'active'
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().mode == existing().mode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fen', 'pgn', 'turn', 'status', 'result', 'resultReason',
+          'moveCount', 'moves', 'whiteAccuracy', 'blackAccuracy',
+          'whiteTimeLeft', 'blackTimeLeft', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(gameId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /onlineMatches/{matchId} {
+      allow get: if isSignedIn() && isValidId(matchId) && (
+        request.auth.uid in existing().participantIds || existing().status == 'waiting'
+      );
+      allow list: if isSignedIn() && (
+        request.auth.uid in resource.data.participantIds || resource.data.status == 'waiting'
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(matchId)
+        && isValidOnlineMatch(incoming(), matchId)
+        && incoming().hostId == request.auth.uid
+        && incoming().guestId == ''
+        && incoming().status == 'waiting'
+        && incoming().result == 'ongoing'
+        && incoming().participantIds.size() == 1
+        && incoming().participantIds[0] == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(matchId)
+        && isValidOnlineMatch(incoming(), matchId)
+        && incoming().id == existing().id
+        && incoming().inviteCode == existing().inviteCode
+        && incoming().hostId == existing().hostId
+        && incoming().hostName == existing().hostName
+        && incoming().timeControl == existing().timeControl
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().status == 'waiting'
+            && existing().guestId == ''
+            && request.auth.uid != existing().hostId
+            && incoming().guestId == request.auth.uid
+            && incoming().status == 'active'
+            && incoming().participantIds.size() == 2
+            && existing().hostId in incoming().participantIds
+            && request.auth.uid in incoming().participantIds
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'guestId', 'guestName', 'whitePlayerId', 'blackPlayerId',
+              'whitePlayerName', 'blackPlayerName', 'participantIds',
+              'status', 'updatedAt'
+            ])
+          )
+          || (
+            existing().status == 'active'
+            && request.auth.uid in existing().participantIds
+            && incoming().guestId == existing().guestId
+            && incoming().whitePlayerId == existing().whitePlayerId
+            && incoming().blackPlayerId == existing().blackPlayerId
+            && incoming().participantIds == existing().participantIds
+            && (
+              (
+                ((existing().turn == 'w' && request.auth.uid == existing().whitePlayerId)
+                  || (existing().turn == 'b' && request.auth.uid == existing().blackPlayerId))
+                && incoming().lastMoveBy == request.auth.uid
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'fen', 'pgn', 'turn', 'status', 'result', 'resultReason',
+                  'lastMoveFrom', 'lastMoveTo', 'lastMoveSan', 'lastMoveBy',
+                  'moveCount', 'moves', 'whiteTimeLeft', 'blackTimeLeft',
+                  'drawOfferBy', 'updatedAt'
+                ])
+              )
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'result', 'resultReason', 'drawOfferBy',
+                  'whiteTimeLeft', 'blackTimeLeft', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+      allow delete: if isSignedIn()
+        && isValidId(matchId)
+        && existing().hostId == request.auth.uid
+        && existing().status == 'waiting';
+    }
+  }
+}

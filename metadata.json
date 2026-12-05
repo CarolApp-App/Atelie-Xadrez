@@ -1,0 +1,6 @@
+{
+  "name": "Atelier Xadrez 3D",
+  "description": "Jogo de xadrez 3D realista com modo aprendizado e análise tática, partidas contra computador, histórico pós-jogo, salvamento automático em nuvem e multiplayer online em tempo real.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

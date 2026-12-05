@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.AtelierXadrez" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/obsidian_bg</item>
+        <item name="android:statusBarColor">@color/obsidian_bg</item>
+        <item name="android:navigationBarColor">@color/obsidian_bg</item>
+        <item name="colorPrimary">@color/gold_accent</item>
+    </style>
+</resources>

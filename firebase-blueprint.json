@@ -1,0 +1,342 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated player profile and preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "preferredTheme": {
+          "type": "string",
+          "enum": ["walnut", "marble", "gold"],
+          "maxLength": 24
+        },
+        "soundEnabled": {
+          "type": "boolean"
+        },
+        "notificationsEnabled": {
+          "type": "boolean"
+        },
+        "stats": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "preferredTheme",
+        "soundEnabled",
+        "notificationsEnabled",
+        "stats",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChessGame": {
+      "title": "ChessGame",
+      "description": "Cloud auto-saved single-player, learning, or local chess game with move evaluations.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["ai", "learning", "local"],
+          "maxLength": 24
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["beginner", "intermediate", "advanced", "master"],
+          "maxLength": 24
+        },
+        "playerColor": {
+          "type": "string",
+          "enum": ["w", "b"],
+          "maxLength": 4
+        },
+        "fen": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "pgn": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "turn": {
+          "type": "string",
+          "enum": ["w", "b"],
+          "maxLength": 4
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed"],
+          "maxLength": 24
+        },
+        "result": {
+          "type": "string",
+          "enum": ["ongoing", "white_win", "black_win", "draw"],
+          "maxLength": 24
+        },
+        "resultReason": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "moveCount": {
+          "type": "number"
+        },
+        "moves": {
+          "type": "array"
+        },
+        "whiteAccuracy": {
+          "type": "number"
+        },
+        "blackAccuracy": {
+          "type": "number"
+        },
+        "whiteTimeLeft": {
+          "type": "number"
+        },
+        "blackTimeLeft": {
+          "type": "number"
+        },
+        "timeControl": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "mode",
+        "difficulty",
+        "playerColor",
+        "fen",
+        "pgn",
+        "turn",
+        "status",
+        "result",
+        "resultReason",
+        "moveCount",
+        "moves",
+        "whiteAccuracy",
+        "blackAccuracy",
+        "whiteTimeLeft",
+        "blackTimeLeft",
+        "timeControl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OnlineMatch": {
+      "title": "OnlineMatch",
+      "description": "Real-time multiplayer chess match synchronized between two friends.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inviteCode": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9\\-]+$"
+        },
+        "hostId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "guestId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "guestName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "whitePlayerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "blackPlayerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "whitePlayerName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "blackPlayerName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "participantIds": {
+          "type": "array"
+        },
+        "fen": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "pgn": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "turn": {
+          "type": "string",
+          "enum": ["w", "b"],
+          "maxLength": 4
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "active", "completed"],
+          "maxLength": 24
+        },
+        "result": {
+          "type": "string",
+          "enum": ["ongoing", "white_win", "black_win", "draw"],
+          "maxLength": 24
+        },
+        "resultReason": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "lastMoveFrom": {
+          "type": "string",
+          "maxLength": 4
+        },
+        "lastMoveTo": {
+          "type": "string",
+          "maxLength": 4
+        },
+        "lastMoveSan": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "lastMoveBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "moveCount": {
+          "type": "number"
+        },
+        "moves": {
+          "type": "array"
+        },
+        "timeControl": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "whiteTimeLeft": {
+          "type": "number"
+        },
+        "blackTimeLeft": {
+          "type": "number"
+        },
+        "drawOfferBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "inviteCode",
+        "hostId",
+        "hostName",
+        "guestId",
+        "guestName",
+        "whitePlayerId",
+        "blackPlayerId",
+        "whitePlayerName",
+        "blackPlayerName",
+        "participantIds",
+        "fen",
+        "pgn",
+        "turn",
+        "status",
+        "result",
+        "resultReason",
+        "lastMoveFrom",
+        "lastMoveTo",
+        "lastMoveSan",
+        "lastMoveBy",
+        "moveCount",
+        "moves",
+        "timeControl",
+        "whiteTimeLeft",
+        "blackTimeLeft",
+        "drawOfferBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles and preferences."
+    },
+    "/games/{gameId}": {
+      "schema": { "$ref": "#/entities/ChessGame" },
+      "description": "Auto-saved cloud games and study history for AI, learning, and local games."
+    },
+    "/onlineMatches/{matchId}": {
+      "schema": { "$ref": "#/entities/OnlineMatch" },
+      "description": "Real-time multiplayer chess matches between friends."
+    }
+  }
+}
