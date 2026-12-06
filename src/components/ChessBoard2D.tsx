@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type Square } from 'chess.js';
 import type { BoardTheme, PieceColor, PieceType } from '../types/chess';
 import { ChessPieceSvg } from './ChessPieceSvg';
@@ -91,6 +91,15 @@ export const ChessBoard2D: React.FC<ChessBoard2DProps> = ({
 
   const dragOriginRef = useRef<{ x: number; y: number } | null>(null);
 
+  useEffect(() => {
+    const clearDrag = () => {
+      setDragState(null);
+      dragOriginRef.current = null;
+    };
+    window.addEventListener('blur', clearDrag);
+    return () => window.removeEventListener('blur', clearDrag);
+  }, []);
+
   const chess = useMemo(() => new Chess(fen), [fen]);
   const board = useMemo(() => chess.board(), [chess]);
   const turn = chess.turn();
@@ -129,7 +138,7 @@ export const ChessBoard2D: React.FC<ChessBoard2DProps> = ({
     const piece = chess.get(sq);
     // Allow dragging own turn piece, or tapping any square when a piece is selected
     if (piece && piece.color === turn) {
-      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+      gridRef.current?.setPointerCapture?.(e.pointerId);
       dragOriginRef.current = { x: e.clientX, y: e.clientY };
       setDragState({
         from: sq,

@@ -111,17 +111,30 @@ const PIECE_NAMES_PT: Record<PieceSymbol, string> = {
   k: 'Rei',
 };
 
-/**
- * Static board evaluation in centipawns from White's perspective (+ = White advantage).
- */
-export function evaluatePosition(chess: Chess): number {
-  if (chess.isCheckmate()) {
-    return chess.turn() === 'w' ? -99900 : 99900;
-  }
-  if (chess.isDraw() || chess.isStalemate() || chess.isThreefoldRepetition() || chess.isInsufficientMaterial()) {
-    return 0;
-  }
+interface SearchBudget {
+  count: number;
+  maxNodes: number;
+  deadline: number;
+  aborted: boolean;
+}
 
+// Small bounded cache so repeated FEN evaluations (e.g. Learning -> Player move check) are instant
+const evalCache = new Map<string, Array<{ move: Move; evalCp: number }>>();
+const MAX_CACHE_ENTRIES = 64;
+
+function cacheSet(key: string, val: Array<{ move: Move; evalCp: number }>): void {
+  if (evalCache.size >= MAX_CACHE_ENTRIES) {
+    const firstKey = evalCache.keys().next().value;
+    if (firstKey !== undefined) evalCache.delete(firstKey);
+  }
+  evalCache.set(key, val);
+}
+
+/**
+ * Pure board-array evaluation in centipawns from White's perspective.
+ * Does NOT call chess.isCheckmate()/isDraw()/moves(), so it runs in ~2 microseconds.
+ */
+function fastStaticEval(chess: Chess): number {
   const board = chess.board();
   let whiteMaterial = 0;
   let blackMaterial = 0;
@@ -171,32 +184,62 @@ export function evaluatePosition(chess: Chess): number {
     }
   }
 
-  // Bishop pair bonus
   if (whiteBishops >= 2) score += 35;
   if (blackBishops >= 2) score -= 35;
-
-  // Tempo / check bonus
-  if (chess.inCheck()) {
-    score += chess.turn() === 'w' ? -25 : 25;
-  }
 
   return score;
 }
 
+/**
+ * Full public static board evaluation in centipawns from White's perspective (+ = White advantage).
+ */
+export function evaluatePosition(chess: Chess): number {
+  if (chess.isCheckmate()) {
+    return chess.turn() === 'w' ? -99900 : 99900;
+  }
+  if (
+    chess.isInsufficientMaterial() ||
+    chess.isThreefoldRepetition() ||
+    chess.isStalemate()
+  ) {
+    return 0;
+  }
+  let score = fastStaticEval(chess);
+  if (chess.inCheck()) {
+    score += chess.turn() === 'w' ? -25 : 25;
+  }
+  return score;
+}
+
+function scoreMoveForOrdering(m: Move): number {
+  let s = 0;
+  if (m.captured) s += 10 * PIECE_VALUES[m.captured] - PIECE_VALUES[m.piece];
+  if (m.promotion) s += PIECE_VALUES[m.promotion];
+  if (m.san.includes('+')) s += 45;
+  if (m.flags.includes('k') || m.flags.includes('q')) s += 35;
+  if (m.to === 'd4' || m.to === 'd5' || m.to === 'e4' || m.to === 'e5') s += 12;
+  return s;
+}
+
 function orderMoves(moves: Move[]): Move[] {
-  return moves.sort((a, b) => {
-    let scoreA = 0;
-    let scoreB = 0;
-    if (a.captured) scoreA += 10 * PIECE_VALUES[a.captured] - PIECE_VALUES[a.piece];
-    if (b.captured) scoreB += 10 * PIECE_VALUES[b.captured] - PIECE_VALUES[b.piece];
-    if (a.promotion) scoreA += PIECE_VALUES[a.promotion];
-    if (b.promotion) scoreB += PIECE_VALUES[b.promotion];
-    if (a.san.includes('+')) scoreA += 45;
-    if (b.san.includes('+')) scoreB += 45;
-    if (a.isKingsideCastle() || a.isQueensideCastle()) scoreA += 35;
-    if (b.isKingsideCastle() || b.isQueensideCastle()) scoreB += 35;
-    return scoreB - scoreA;
-  });
+  if (moves.length <= 1) return moves;
+  const decorated = moves.map((m) => ({ m, s: scoreMoveForOrdering(m) }));
+  decorated.sort((a, b) => b.s - a.s);
+  return decorated.map((d) => d.m);
+}
+
+function isBudgetExceeded(budget: SearchBudget): boolean {
+  if (budget.aborted) return true;
+  if (budget.count >= budget.maxNodes) {
+    budget.aborted = true;
+    return true;
+  }
+  // Check wall-clock every 64 nodes to keep overhead near zero
+  if ((budget.count & 63) === 0 && Date.now() >= budget.deadline) {
+    budget.aborted = true;
+    return true;
+  }
+  return false;
 }
 
 function quiescence(
@@ -204,10 +247,14 @@ function quiescence(
   alpha: number,
   beta: number,
   maximizing: boolean,
-  qDepth: number
+  qDepth: number,
+  budget: SearchBudget
 ): number {
-  const standPat = evaluatePosition(chess);
-  if (qDepth <= 0) return standPat;
+  budget.count++;
+  const standPat = fastStaticEval(chess);
+  if (qDepth <= 0 || isBudgetExceeded(budget)) {
+    return standPat;
+  }
 
   if (maximizing) {
     if (standPat >= beta) return beta;
@@ -217,8 +264,9 @@ function quiescence(
       chess.moves({ verbose: true }).filter((m) => m.captured || m.promotion)
     );
     for (const move of captures) {
+      if (isBudgetExceeded(budget)) break;
       chess.move(move);
-      const score = quiescence(chess, alpha, beta, false, qDepth - 1);
+      const score = quiescence(chess, alpha, beta, false, qDepth - 1, budget);
       chess.undo();
       if (score >= beta) return beta;
       if (score > alpha) alpha = score;
@@ -232,8 +280,9 @@ function quiescence(
       chess.moves({ verbose: true }).filter((m) => m.captured || m.promotion)
     );
     for (const move of captures) {
+      if (isBudgetExceeded(budget)) break;
       chess.move(move);
-      const score = quiescence(chess, alpha, beta, true, qDepth - 1);
+      const score = quiescence(chess, alpha, beta, true, qDepth - 1, budget);
       chess.undo();
       if (score <= alpha) return alpha;
       if (score < beta) beta = score;
@@ -248,43 +297,54 @@ function alphaBeta(
   alpha: number,
   beta: number,
   maximizing: boolean,
-  nodesBudget: { count: number; maxNodes: number }
+  budget: SearchBudget
 ): number {
-  nodesBudget.count++;
-  if (chess.isGameOver()) {
-    const evalScore = evaluatePosition(chess);
-    // Prefer faster checkmates
-    if (evalScore > 90000) return evalScore + depth * 10;
-    if (evalScore < -90000) return evalScore - depth * 10;
-    return evalScore;
+  budget.count++;
+  if (isBudgetExceeded(budget)) {
+    return fastStaticEval(chess);
   }
 
-  if (depth <= 0 || nodesBudget.count >= nodesBudget.maxNodes) {
-    return quiescence(chess, alpha, beta, maximizing, 2);
+  // Fast draw check without move generation
+  if (chess.isInsufficientMaterial() || chess.isThreefoldRepetition()) {
+    return 0;
   }
 
-  const moves = orderMoves(chess.moves({ verbose: true }));
+  if (depth <= 0) {
+    return quiescence(chess, alpha, beta, maximizing, 2, budget);
+  }
+
+  const rawMoves = chess.moves({ verbose: true });
+  if (rawMoves.length === 0) {
+    if (chess.inCheck()) {
+      // Checkmate — prefer faster mates
+      return maximizing ? -99900 - depth * 10 : 99900 + depth * 10;
+    }
+    // Stalemate
+    return 0;
+  }
+
+  const moves = orderMoves(rawMoves);
 
   if (maximizing) {
     let maxEval = -Infinity;
     for (const move of moves) {
       chess.move(move);
-      const ev = alphaBeta(chess, depth - 1, alpha, beta, false, nodesBudget);
+      const ev = alphaBeta(chess, depth - 1, alpha, beta, false, budget);
       chess.undo();
       if (ev > maxEval) maxEval = ev;
       if (ev > alpha) alpha = ev;
-      if (beta <= alpha) break;
+      if (beta <= alpha || budget.aborted) break;
     }
     return maxEval;
   } else {
     let minEval = Infinity;
     for (const move of moves) {
       chess.move(move);
-      const ev = alphaBeta(chess, depth - 1, alpha, beta, true, nodesBudget);
+      const ev = alphaBeta(chess, depth - 1, alpha, beta, true, budget);
       chess.undo();
       if (ev < minEval) minEval = ev;
       if (ev < beta) beta = ev;
-      if (beta <= alpha) break;
+      if (beta <= alpha || budget.aborted) break;
     }
     return minEval;
   }
@@ -293,30 +353,59 @@ function alphaBeta(
 export function getBestMoves(
   fen: string,
   depth = 3,
-  maxNodes = 18000
+  maxNodes = 6500,
+  maxTimeMs = 140
 ): Array<{ move: Move; evalCp: number }> {
+  const cacheKey = `${fen}|d${depth}`;
+  const cached = evalCache.get(cacheKey);
+  if (cached) return cached;
+
   const chess = new Chess(fen);
   const legalMoves = orderMoves(chess.moves({ verbose: true }));
   if (legalMoves.length === 0) return [];
 
   const maximizing = chess.turn() === 'w';
-  const budget = { count: 0, maxNodes };
+  const budget: SearchBudget = {
+    count: 0,
+    maxNodes,
+    deadline: Date.now() + maxTimeMs,
+    aborted: false,
+  };
 
-  const scored = legalMoves.map((move) => {
+  let alpha = -Infinity;
+  let beta = Infinity;
+  const scored: Array<{ move: Move; evalCp: number }> = [];
+
+  for (let i = 0; i < legalMoves.length; i++) {
+    const move = legalMoves[i];
     chess.move(move);
-    const evalCp = alphaBeta(
-      chess,
-      Math.max(0, depth - 1),
-      -Infinity,
-      Infinity,
-      !maximizing,
-      budget
-    );
+
+    let evalCp: number;
+    if (budget.aborted || Date.now() >= budget.deadline) {
+      // Fallback fast static evaluation for remaining moves if time budget ran out
+      evalCp = fastStaticEval(chess);
+    } else {
+      evalCp = alphaBeta(
+        chess,
+        Math.max(0, depth - 1),
+        alpha,
+        beta,
+        !maximizing,
+        budget
+      );
+      if (maximizing) {
+        if (evalCp > alpha) alpha = evalCp;
+      } else {
+        if (evalCp < beta) beta = evalCp;
+      }
+    }
+
     chess.undo();
-    return { move, evalCp };
-  });
+    scored.push({ move, evalCp });
+  }
 
   scored.sort((a, b) => (maximizing ? b.evalCp - a.evalCp : a.evalCp - b.evalCp));
+  cacheSet(cacheKey, scored);
   return scored;
 }
 
@@ -328,13 +417,24 @@ export function pickEngineMove(fen: string, difficulty: DifficultyLevel): Move |
     master: 3,
   };
   const nodesMap: Record<DifficultyLevel, number> = {
-    beginner: 1500,
-    intermediate: 5000,
-    advanced: 15000,
-    master: 26000,
+    beginner: 600,
+    intermediate: 2200,
+    advanced: 5500,
+    master: 8500,
+  };
+  const timeMap: Record<DifficultyLevel, number> = {
+    beginner: 30,
+    intermediate: 70,
+    advanced: 150,
+    master: 220,
   };
 
-  const ranked = getBestMoves(fen, depthMap[difficulty], nodesMap[difficulty]);
+  const ranked = getBestMoves(
+    fen,
+    depthMap[difficulty],
+    nodesMap[difficulty],
+    timeMap[difficulty]
+  );
   if (ranked.length === 0) return null;
 
   if (difficulty === 'beginner') {
@@ -383,12 +483,14 @@ function describeMoveReasoningPt(move: Move, isMate: boolean): string {
 }
 
 export function analyzePositionForLearning(fen: string): EngineRecommendation | null {
-  const scored = getBestMoves(fen, 3, 14000);
+  const scored = getBestMoves(fen, 3, 5000, 110);
   if (scored.length === 0) return null;
 
   const best = scored[0];
   const isMate = Math.abs(best.evalCp) > 90000;
-  const mateIn = isMate ? Math.max(1, Math.ceil((99950 - Math.abs(best.evalCp)) / 10)) : undefined;
+  const mateIn = isMate
+    ? Math.max(1, Math.ceil((99950 - Math.abs(best.evalCp)) / 10))
+    : undefined;
 
   return {
     bestMoveSan: best.move.san,
@@ -414,14 +516,19 @@ export function evaluatePlayedMove(
 ): AnalyzedMove {
   const chessBefore = new Chess(fenBefore);
   const moverColor = chessBefore.turn();
-  const topBefore = getBestMoves(fenBefore, 2, 7500);
+  // Reuse depth-3 cached analysis if available (e.g. from Learning Mode), otherwise fast depth-2 search
+  const topBefore =
+    evalCache.get(`${fenBefore}|d3`) || getBestMoves(fenBefore, 2, 2200, 50);
 
   const bestEntry = topBefore[0];
   const bestEval = bestEntry ? bestEntry.evalCp : 0;
   const bestSan = bestEntry ? bestEntry.move.san : playedMove.san;
 
   const playedEntry = topBefore.find(
-    (item) => item.move.from === playedMove.from && item.move.to === playedMove.to && item.move.promotion === playedMove.promotion
+    (item) =>
+      item.move.from === playedMove.from &&
+      item.move.to === playedMove.to &&
+      item.move.promotion === playedMove.promotion
   );
 
   let playedEval = playedEntry ? playedEntry.evalCp : evaluatePosition(new Chess(fenAfter));
@@ -437,7 +544,10 @@ export function evaluatePlayedMove(
   const cpLoss = Math.max(0, cpLossRaw);
 
   let classification: MoveClassification = 'good';
-  if (playedMove.san === bestSan && (playedMove.captured || playedMove.san.includes('+') || playedMove.san.includes('#'))) {
+  if (
+    playedMove.san === bestSan &&
+    (playedMove.captured || playedMove.san.includes('+') || playedMove.san.includes('#'))
+  ) {
     classification = 'brilliant';
   } else if (cpLoss <= 15) {
     classification = 'excellent';

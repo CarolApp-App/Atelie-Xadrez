@@ -13,12 +13,10 @@ import { AndroidAppModal } from './components/AndroidAppModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { chessAudio } from './services/audio';
 import {
-  analyzePositionForLearning,
   computeAccuracyFromMoves,
-  evaluatePlayedMove,
   evaluatePosition,
-  pickEngineMove,
 } from './services/chessEngine';
+import { chessWorkerClient } from './services/chessWorkerClient';
 import {
   auth,
   cancelWaitingMatch,
@@ -182,6 +180,7 @@ export default function App() {
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<{ from: Square; to: Square } | null>(null);
   const [isAiThinking, setIsAiThinking] = useState(false);
+  const [isProcessingMove, setIsProcessingMove] = useState(false);
 
   // Time Controls
   const [timeControl, setTimeControl] = useState<string>('10m');
@@ -222,6 +221,13 @@ export default function App() {
   const prevOnlineTurnMapRef = useRef<Map<string, { turn: PieceColor; moveCount: number; status: string }>>(
     new Map()
   );
+  const whiteTimeLeftRef = useRef(whiteTimeLeft);
+  const blackTimeLeftRef = useRef(blackTimeLeft);
+  whiteTimeLeftRef.current = whiteTimeLeft;
+  blackTimeLeftRef.current = blackTimeLeft;
+  const moveLockRef = useRef(false);
+  const analyzedMovesRef = useRef(analyzedMoves);
+  analyzedMovesRef.current = analyzedMoves;
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -464,26 +470,39 @@ export default function App() {
     }));
   }, [chess, selectedSquare, isGameOver, studyGame]);
 
-  // Evaluate position for Learning Mode or Study Mode
+  // Evaluate position for Learning Mode or Study Mode asynchronously off the UI thread
   useEffect(() => {
+    let cancelled = false;
+
     if (studyGame) {
       const m = studyIndex > 0 ? studyGame.moves[studyIndex - 1] : null;
       setEvalCp(m ? m.evalCp : 0);
-      const rec = analyzePositionForLearning(displayedFen);
-      setRecommendation(rec);
-      return;
+      chessWorkerClient.analyzePosition(displayedFen).then((rec) => {
+        if (!cancelled) setRecommendation(rec);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
 
     if (mode === 'learning' && !isGameOver) {
-      const rec = analyzePositionForLearning(displayedFen);
-      setRecommendation(rec);
-      setEvalCp(rec ? rec.evalCp : evaluatePosition(new Chess(displayedFen)));
+      setEvalCp(evaluatePosition(new Chess(displayedFen)));
+      chessWorkerClient.analyzePosition(displayedFen).then((rec) => {
+        if (!cancelled) {
+          setRecommendation(rec);
+          if (rec) setEvalCp(rec.evalCp);
+        }
+      });
     } else {
       setEvalCp(evaluatePosition(new Chess(displayedFen)));
       if (mode !== 'learning') {
         setRecommendation(null);
       }
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [displayedFen, mode, isGameOver, studyGame, studyIndex]);
 
   // Active Game Countdown Clock
@@ -571,9 +590,10 @@ export default function App() {
     [user, difficulty, playerColor, timeControl]
   );
 
-  // Execute Move
+  // Execute Move (instant board update + off-thread worker analysis)
   const executeMove = useCallback(
     async (from: Square, to: Square, promotion?: 'q' | 'r' | 'b' | 'n') => {
+      if (moveLockRef.current) return false;
       const gameCopy = new Chess(fen);
       const fenBefore = gameCopy.fen();
       let moveResult: Move;
@@ -582,6 +602,9 @@ export default function App() {
       } catch {
         return false;
       }
+
+      moveLockRef.current = true;
+      setIsProcessingMove(true);
 
       const fenAfter = gameCopy.fen();
       const pgnAfter = gameCopy.pgn();
@@ -602,19 +625,28 @@ export default function App() {
         chessAudio.playMove();
       }
 
-      const evaluated = evaluatePlayedMove(fenBefore, moveResult, fenAfter);
-      const updatedMoves = [...analyzedMoves, evaluated];
-
+      // Snap UI immediately on the board before off-thread evaluation
       setFen(fenAfter);
       setPgn(pgnAfter);
-      setAnalyzedMoves(updatedMoves);
       setLastMove({ from: moveResult.from, to: moveResult.to });
       setSelectedSquare(null);
       setShowHintArrow(false);
 
-      if (mode === 'online' && activeOnlineMatch && user) {
-        try {
-          await submitOnlineMove({
+      const wTime = whiteTimeLeftRef.current;
+      const bTime = blackTimeLeftRef.current;
+
+      try {
+        const evaluated = await chessWorkerClient.evaluateMove(
+          fenBefore,
+          moveResult,
+          fenAfter
+        );
+        const updatedMoves = [...analyzedMovesRef.current, evaluated];
+        analyzedMovesRef.current = updatedMoves;
+        setAnalyzedMoves(updatedMoves);
+
+        if (mode === 'online' && activeOnlineMatch && user) {
+          submitOnlineMove({
             matchId: activeOnlineMatch.id,
             userId: user.uid,
             fen: fenAfter,
@@ -628,48 +660,50 @@ export default function App() {
             lastMoveSan: moveResult.san,
             moveCount: updatedMoves.length,
             moves: updatedMoves,
-            whiteTimeLeft,
-            blackTimeLeft,
-          });
-          const opponentName =
-            playerColor === 'w'
-              ? activeOnlineMatch.blackPlayerName
-              : activeOnlineMatch.whitePlayerName;
-          if (nextOutcome.status === 'active') {
-            showToast(`Lance ${moveResult.san} enviado · Vez de ${opponentName}`);
-          }
-        } catch (err) {
-          showToast(err instanceof Error ? err.message : 'Erro ao enviar jogada.');
+            whiteTimeLeft: wTime,
+            blackTimeLeft: bTime,
+          })
+            .then(() => {
+              const opponentName =
+                playerColor === 'w'
+                  ? activeOnlineMatch.blackPlayerName
+                  : activeOnlineMatch.whitePlayerName;
+              if (nextOutcome.status === 'active') {
+                showToast(`Lance ${moveResult.san} enviado · Vez de ${opponentName}`);
+              }
+            })
+            .catch((err) => {
+              showToast(err instanceof Error ? err.message : 'Erro ao enviar jogada.');
+            });
+          return true;
+        }
+
+        if (mode !== 'online') {
+          persistSinglePlayerGame({
+            id: gameId,
+            modeVal: mode,
+            fenVal: fenAfter,
+            pgnVal: pgnAfter,
+            turnVal: gameCopy.turn(),
+            movesVal: updatedMoves,
+            outcomeVal: nextOutcome,
+            wTime,
+            bTime,
+            isNewDoc: !isSavedInCloud,
+          }).catch(() => {});
         }
         return true;
+      } finally {
+        moveLockRef.current = false;
+        setIsProcessingMove(false);
       }
-
-      if (mode !== 'online') {
-        await persistSinglePlayerGame({
-          id: gameId,
-          modeVal: mode,
-          fenVal: fenAfter,
-          pgnVal: pgnAfter,
-          turnVal: gameCopy.turn(),
-          movesVal: updatedMoves,
-          outcomeVal: nextOutcome,
-          wTime: whiteTimeLeft,
-          bTime: blackTimeLeft,
-          isNewDoc: !isSavedInCloud,
-        });
-      }
-
-      return true;
     },
     [
       fen,
-      analyzedMoves,
       mode,
       activeOnlineMatch,
       user,
       playerColor,
-      whiteTimeLeft,
-      blackTimeLeft,
       gameId,
       isSavedInCloud,
       persistSinglePlayerGame,
@@ -677,40 +711,48 @@ export default function App() {
     ]
   );
 
-  // Trigger AI Move
+  // Trigger AI Move in Web Worker (unaffected by 1s clock ticks)
   useEffect(() => {
-    if (studyGame || isGameOver) return;
+    if (studyGame || isGameOver || isProcessingMove) return;
     if (mode !== 'ai' && mode !== 'learning') return;
     if (turn === playerColor) return;
 
+    let cancelled = false;
     setIsAiThinking(true);
-    const timer = window.setTimeout(() => {
-      const aiMove = pickEngineMove(fen, difficulty);
-      setIsAiThinking(false);
-      if (aiMove) {
-        executeMove(
-          aiMove.from as Square,
-          aiMove.to as Square,
-          aiMove.promotion as 'q' | 'r' | 'b' | 'n' | undefined
-        );
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const aiMove = await chessWorkerClient.pickMove(fen, difficulty);
+        if (cancelled) return;
+        setIsAiThinking(false);
+        if (aiMove) {
+          executeMove(
+            aiMove.from as Square,
+            aiMove.to as Square,
+            aiMove.promotion as 'q' | 'r' | 'b' | 'n' | undefined
+          );
+        }
+      } catch {
+        if (!cancelled) setIsAiThinking(false);
       }
-    }, 260);
+    }, 220);
 
     return () => {
+      cancelled = true;
       window.clearTimeout(timer);
       setIsAiThinking(false);
     };
-  }, [fen, turn, playerColor, mode, difficulty, isGameOver, studyGame, executeMove]);
+  }, [fen, turn, playerColor, mode, difficulty, isGameOver, studyGame, isProcessingMove, executeMove]);
 
   const canHumanInteract = useMemo(() => {
-    if (studyGame || isGameOver || isAiThinking) return false;
+    if (studyGame || isGameOver || isAiThinking || isProcessingMove) return false;
     if ((mode === 'ai' || mode === 'learning') && turn !== playerColor) return false;
     if (mode === 'online') {
       if (!activeOnlineMatch || activeOnlineMatch.status !== 'active') return false;
       if (turn !== playerColor) return false;
     }
     return true;
-  }, [studyGame, isGameOver, isAiThinking, mode, turn, playerColor, activeOnlineMatch]);
+  }, [studyGame, isGameOver, isAiThinking, isProcessingMove, mode, turn, playerColor, activeOnlineMatch]);
 
   // Handle 2D Board Tap
   const handleSquareClick = useCallback(
@@ -781,7 +823,7 @@ export default function App() {
 
   // Undo last move(s)
   const handleUndo = useCallback(() => {
-    if (mode === 'online' || studyGame || analyzedMoves.length === 0 || isAiThinking) return;
+    if (mode === 'online' || studyGame || analyzedMoves.length === 0 || isAiThinking || isProcessingMove) return;
 
     const stepsToUndo =
       (mode === 'ai' || mode === 'learning') && turn === playerColor && analyzedMoves.length >= 2
@@ -823,6 +865,7 @@ export default function App() {
     studyGame,
     analyzedMoves,
     isAiThinking,
+    isProcessingMove,
     turn,
     playerColor,
     gameId,
@@ -1045,11 +1088,12 @@ export default function App() {
 
   const handleShowHint = useCallback(() => {
     if (isGameOver) return;
-    if (!recommendation) {
-      const rec = analyzePositionForLearning(displayedFen);
-      setRecommendation(rec);
-    }
     setShowHintArrow((prev) => !prev);
+    if (!recommendation) {
+      chessWorkerClient.analyzePosition(displayedFen).then((rec) => {
+        if (rec) setRecommendation(rec);
+      });
+    }
   }, [isGameOver, recommendation, displayedFen]);
 
   // Derived display metrics
@@ -1217,7 +1261,7 @@ export default function App() {
               onFlipBoard={() => setBoardOrientation((prev) => (prev === 'w' ? 'b' : 'w'))}
               soundEnabled={soundEnabled}
               onToggleSound={handleToggleSound}
-              canUndo={mode !== 'online' && !studyGame && analyzedMoves.length > 0 && !isAiThinking}
+              canUndo={mode !== 'online' && !studyGame && analyzedMoves.length > 0 && !isAiThinking && !isProcessingMove}
               onUndo={handleUndo}
               onShowHint={handleShowHint}
               onNewGame={() => {
@@ -1247,7 +1291,7 @@ export default function App() {
               showingHintArrow={showHintArrow}
               onToggleHintArrow={handleShowHint}
               onUndoMistake={handleUndo}
-              canUndo={mode !== 'online' && analyzedMoves.length > 0 && !isAiThinking}
+              canUndo={mode !== 'online' && analyzedMoves.length > 0 && !isAiThinking && !isProcessingMove}
               isStudying={Boolean(studyGame)}
               studyTitle={studyGame?.title || ''}
               studyIndex={studyIndex}
