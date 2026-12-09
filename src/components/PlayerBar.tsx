@@ -43,7 +43,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
           className={`w-7 h-7 rounded-lg flex items-center justify-center border shrink-0 ${
             color === 'w'
               ? 'bg-[#f3f1ec] border-white/30'
-              : 'bg-[#1c2028] border-white/15'
+              : 'bg-[#2a303d] border-[#c89d54]/40'
           }`}
         >
           <div className="w-5 h-5">
@@ -63,14 +63,14 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-1 min-h-[16px]">
+          <div className="flex items-center gap-1 min-h-[18px]">
             {subtitle && capturedPieces.length === 0 && (
               <span className="text-[11px] text-[#8f8c84] truncate">{subtitle}</span>
             )}
             {capturedPieces.length > 0 && (
-              <div className="flex items-center -space-x-1">
+              <div className="flex items-center -space-x-0.5">
                 {capturedPieces.slice(0, 10).map((p, i) => (
-                  <div key={`${p}-${i}`} className="w-3.5 h-3.5">
+                  <div key={`${p}-${i}`} className="w-4 h-4">
                     <ChessPieceSvg type={p} color={capturedColor} theme={theme} />
                   </div>
                 ))}

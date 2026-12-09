@@ -1,21 +1,24 @@
 import React from 'react';
-import type { PieceColor } from '../types/chess';
+import type { BoardTheme, PieceColor } from '../types/chess';
+import { ChessPieceSvg } from './ChessPieceSvg';
 
 interface PromotionModalProps {
   color: PieceColor;
+  theme: BoardTheme;
   onSelect: (piece: 'q' | 'r' | 'b' | 'n') => void;
   onCancel: () => void;
 }
 
-const PROMOTION_CHOICES: Array<{ type: 'q' | 'r' | 'b' | 'n'; name: string; symbolW: string; symbolB: string }> = [
-  { type: 'q', name: 'Dama', symbolW: '♕', symbolB: '♛' },
-  { type: 'r', name: 'Torre', symbolW: '♖', symbolB: '♜' },
-  { type: 'b', name: 'Bispo', symbolW: '♗', symbolB: '♝' },
-  { type: 'n', name: 'Cavalo', symbolW: '♘', symbolB: '♞' },
+const PROMOTION_CHOICES: Array<{ type: 'q' | 'r' | 'b' | 'n'; name: string }> = [
+  { type: 'q', name: 'Dama' },
+  { type: 'r', name: 'Torre' },
+  { type: 'b', name: 'Bispo' },
+  { type: 'n', name: 'Cavalo' },
 ];
 
 export const PromotionModal: React.FC<PromotionModalProps> = ({
   color,
+  theme,
   onSelect,
   onCancel,
 }) => {
@@ -43,11 +46,11 @@ export const PromotionModal: React.FC<PromotionModalProps> = ({
               key={c.type}
               type="button"
               onClick={() => onSelect(c.type)}
-              className="min-h-[76px] rounded-lg bg-[#1f242e] hover:bg-[#c89d54] hover:text-[#0e1014] border border-white/10 transition-colors flex flex-col items-center justify-center gap-1 cursor-pointer group"
+              className="min-h-[82px] rounded-lg bg-[#252b38] hover:bg-[#c89d54] hover:text-[#0e1014] border border-white/15 transition-colors flex flex-col items-center justify-center gap-1.5 cursor-pointer group p-2"
             >
-              <span className="text-3xl leading-none">
-                {color === 'w' ? c.symbolW : c.symbolB}
-              </span>
+              <div className="w-10 h-10">
+                <ChessPieceSvg type={c.type} color={color} theme={theme} />
+              </div>
               <span className="text-[11px] font-medium">{c.name}</span>
             </button>
           ))}

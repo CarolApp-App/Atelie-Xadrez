@@ -47,7 +47,7 @@ const THEME_CLASSES: Record<
   gold: {
     frame: 'bg-[#14171d] border-[#c89d54]/45',
     lightSq: 'bg-[#e3c78a]',
-    darkSq: 'bg-[#363d4a]',
+    darkSq: 'bg-[#454f61]',
     lightCoord: 'text-[#4f3b15]',
     darkCoord: 'text-[#e3c78a]',
   },

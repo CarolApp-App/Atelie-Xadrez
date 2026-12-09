@@ -19,25 +19,28 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
   const palette =
     theme === 'gold'
       ? isWhite
-        ? { fill: '#f4d58d', stroke: '#4a3511', detail: '#6e4f1a' }
-        : { fill: '#2c3340', stroke: '#d8b467', detail: '#b8944a' }
+        ? { fill: '#f6d992', stroke: '#4a3511', detail: '#6e4f1a' }
+        : { fill: '#2b3342', stroke: '#f2d384', detail: '#d8b45f' }
       : theme === 'marble'
         ? isWhite
           ? { fill: '#f8f7f3', stroke: '#23262e', detail: '#4b505e' }
-          : { fill: '#1b1e25', stroke: '#c7ccd6', detail: '#8c94a4' }
+          : { fill: '#252b37', stroke: '#eef2fa', detail: '#b8c1d1' }
         : // walnut
           isWhite
           ? { fill: '#f7efd9', stroke: '#2b1d12', detail: '#5c4028' }
-          : { fill: '#261b14', stroke: '#e8d7b8', detail: '#b59467' };
+          : { fill: '#332219', stroke: '#f4e6cc', detail: '#d4ae78' };
 
-  const strokeWidth = 1.65;
+  const strokeWidth = isWhite ? 1.65 : 1.95;
+  const shadowFilter = isWhite
+    ? 'drop-shadow(0 2px 2px rgba(0,0,0,0.35))'
+    : 'drop-shadow(0 0 1.4px rgba(243,236,220,0.42)) drop-shadow(0 2px 3px rgba(0,0,0,0.65))';
 
   return (
     <svg
       viewBox="0 0 45 45"
       className={className}
       aria-hidden="true"
-      style={{ filter: 'drop-shadow(0 2px 2px rgba(0,0,0,0.35))' }}
+      style={{ filter: shadowFilter }}
     >
       {type === 'p' && (
         <path
@@ -65,8 +68,8 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
           <path d="M 31,17 L 31,29.5 L 14,29.5 L 14,17" />
           <path d="M 31,29.5 L 32.5,32 L 12.5,32 L 14,29.5" />
           <path d="M 11,14 L 34,14" fill="none" />
-          <path d="M 14,17 L 31,17" fill="none" stroke={palette.detail} strokeWidth={1.1} />
-          <path d="M 14,29.5 L 31,29.5" fill="none" stroke={palette.detail} strokeWidth={1.1} />
+          <path d="M 14,17 L 31,17" fill="none" stroke={palette.detail} strokeWidth={1.2} />
+          <path d="M 14,29.5 L 31,29.5" fill="none" stroke={palette.detail} strokeWidth={1.2} />
         </g>
       )}
 
@@ -80,12 +83,12 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
         >
           <path d="M 22,10 C 32.5,11 38.5,18 38,39 L 15,39 C 15,30 25,32.5 23,18" />
           <path d="M 24,18 C 24.38,20.91 18.45,25.37 16,27 C 13,29 13.18,31.34 11,31 C 9.958,30.06 12.41,27.96 11,28 C 10,28 11.19,29.23 10,30 C 9,30 5.997,31 6,26 C 6,24 12,14 12,14 C 12,14 13.89,12.1 14,10.5 C 13.27,9.506 13.5,8.5 13.5,7.5 C 14.5,6.5 16.5,10 16.5,10 L 18.5,10 C 18.5,10 19.28,8.008 21,7 C 22,7 22,10 22,10" />
-          <circle cx="15.5" cy="15.5" r="1.1" fill={palette.stroke} stroke="none" />
+          <circle cx="15.5" cy="15.5" r="1.15" fill={palette.stroke} stroke="none" />
           <path
             d="M 24.55,10.4 L 24.1,11.85 L 24.6,12 C 27.75,13 30.25,14.49 32.5,18.75 C 34.75,23.01 35.75,29.06 35.25,39 L 35.2,39.5"
             fill="none"
             stroke={palette.detail}
-            strokeWidth={1.1}
+            strokeWidth={1.2}
           />
         </g>
       )}
@@ -105,7 +108,7 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
             d="M 17.5,26 L 27.5,26 M 15,30 L 30,30 M 22.5,15.5 L 22.5,20.5 M 20,18 L 25,18"
             fill="none"
             stroke={palette.detail}
-            strokeWidth={1.3}
+            strokeWidth={1.35}
           />
         </g>
       )}
@@ -125,8 +128,8 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
           <circle cx="39" cy="12" r="2.3" />
           <path d="M 9,26 C 17.5,24.5 30,24.5 36,26 L 38.5,13.5 L 31,25 L 30.7,10.9 L 25.5,24.5 L 22.5,10 L 19.5,24.5 L 14.3,10.9 L 14,25 L 6.5,13.5 L 9,26 z" />
           <path d="M 9,26 C 9,28 10.5,28 11.5,30 C 12.5,31.5 12.5,31 12,33.5 C 10.5,34.5 10.5,36 10.5,36 C 9,37.5 11,38.5 11,38.5 C 17.5,39.5 27.5,39.5 34,38.5 C 34,38.5 35.5,37.5 34,36 C 34,36 34.5,34.5 33,33.5 C 32.5,31 32.5,31.5 33.5,30 C 34.5,28 36,28 36,26 C 27.5,24.5 17.5,24.5 9,26 z" />
-          <path d="M 11.5,30 C 15,29 30,29 33.5,30" fill="none" stroke={palette.detail} strokeWidth={1.1} />
-          <path d="M 12,33.5 C 18,32.5 27,32.5 33,33.5" fill="none" stroke={palette.detail} strokeWidth={1.1} />
+          <path d="M 11.5,30 C 15,29 30,29 33.5,30" fill="none" stroke={palette.detail} strokeWidth={1.2} />
+          <path d="M 12,33.5 C 18,32.5 27,32.5 33,33.5" fill="none" stroke={palette.detail} strokeWidth={1.2} />
         </g>
       )}
 
@@ -142,9 +145,9 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
           <path d="M 20,8 L 25,8" fill="none" />
           <path d="M 22.5,25 C 22.5,25 27,17.5 25.5,14.5 C 25.5,14.5 24.5,12 22.5,12 C 20.5,12 19.5,14.5 19.5,14.5 C 18,17.5 22.5,25 22.5,25" />
           <path d="M 11.5,37 C 17,40.5 27,40.5 32.5,37 L 32.5,30 C 32.5,30 41.5,25.5 38.5,19.5 C 34.5,13 25,16 22.5,23.5 L 22.5,27 L 22.5,23.5 C 19,16 9.5,13 6.5,19.5 C 3.5,25.5 11.5,29.5 11.5,29.5 L 11.5,37 z" />
-          <path d="M 11.5,30 C 17,27 27,27 32.5,30" fill="none" stroke={palette.detail} strokeWidth={1.1} />
-          <path d="M 11.5,33.5 C 17,30.5 27,30.5 32.5,33.5" fill="none" stroke={palette.detail} strokeWidth={1.1} />
-          <path d="M 11.5,37 C 17,34 27,34 32.5,37" fill="none" stroke={palette.detail} strokeWidth={1.1} />
+          <path d="M 11.5,30 C 17,27 27,27 32.5,30" fill="none" stroke={palette.detail} strokeWidth={1.2} />
+          <path d="M 11.5,33.5 C 17,30.5 27,30.5 32.5,33.5" fill="none" stroke={palette.detail} strokeWidth={1.2} />
+          <path d="M 11.5,37 C 17,34 27,34 32.5,37" fill="none" stroke={palette.detail} strokeWidth={1.2} />
         </g>
       )}
     </svg>

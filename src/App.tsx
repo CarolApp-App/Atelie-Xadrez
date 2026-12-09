@@ -1422,6 +1422,7 @@ export default function App() {
         {pendingPromotion && (
           <PromotionModal
             color={turn}
+            theme={theme}
             onSelect={(piece) => {
               const { from, to } = pendingPromotion;
               setPendingPromotion(null);
