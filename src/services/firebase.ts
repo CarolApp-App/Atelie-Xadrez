@@ -32,6 +32,13 @@ import {
   type OnlineMatchRecord,
   type UserProfile,
 } from '../types/chess';
+import type {
+  TrucoAnalyzedStep,
+  TrucoGameRecord,
+  TrucoGameState,
+  TrucoOnlineMatchRecord,
+} from '../types/truco';
+import { createInitialTrucoGame } from './trucoEngine';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -536,3 +543,344 @@ export function subscribeUserOnlineMatches(
 }
 
 export type ThemePreference = BoardTheme;
+
+// ============================================================================
+// Truco Cloud Save & Real-Time Online Multiplayer
+// ============================================================================
+
+function sanitizeTrucoHistory(history: TrucoAnalyzedStep[]): TrucoAnalyzedStep[] {
+  return history.slice(-280).map((item, idx) => ({
+    stepNumber: Number.isFinite(item.stepNumber) ? item.stepNumber : idx + 1,
+    handNumber: Math.max(1, Math.min(100, Math.round(item.handNumber || 1))),
+    side: item.side === 'opponent' ? 'opponent' : 'player',
+    actionLabel: clampStr(item.actionLabel, 60),
+    evalScore: Math.max(0, Math.min(100, Math.round(item.evalScore ?? 50))),
+    classification: item.classification || 'good',
+    bestActionLabel: clampStr(item.bestActionLabel, 60),
+    comment: clampStr(item.comment, 240),
+    snapshot: item.snapshot,
+  }));
+}
+
+export function generateTrucoInviteCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = 'TRU-';
+  for (let i = 0; i < 5; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
+}
+
+export async function saveCloudTrucoGame(
+  game: TrucoGameRecord,
+  isNew: boolean
+): Promise<void> {
+  const path = `trucoGames/${game.id}`;
+  const ref = doc(db, 'trucoGames', game.id);
+
+  const sanitized: Record<string, unknown> = {
+    id: clampStr(game.id, BLUEPRINT_LIMITS.ID_MAX),
+    ownerId: clampStr(game.ownerId, BLUEPRINT_LIMITS.ID_MAX),
+    mode: game.mode,
+    difficulty: game.difficulty,
+    status: game.status,
+    result: game.result,
+    resultReason: clampStr(game.resultReason, BLUEPRINT_LIMITS.REASON_MAX),
+    playerScore: Math.max(0, Math.min(12, Math.round(game.playerScore))),
+    opponentScore: Math.max(0, Math.min(12, Math.round(game.opponentScore))),
+    handNumber: Math.max(1, Math.min(100, Math.round(game.handNumber))),
+    moveCount: Math.max(0, Math.min(300, Math.round(game.moveCount))),
+    accuracy: Math.max(0, Math.min(100, Math.round(game.accuracy))),
+    gameState: game.gameState,
+    history: sanitizeTrucoHistory(game.history),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (isNew) {
+      sanitized.createdAt = serverTimestamp();
+      await setDoc(ref, sanitized);
+    } else {
+      await updateDoc(ref, {
+        status: sanitized.status,
+        result: sanitized.result,
+        resultReason: sanitized.resultReason,
+        playerScore: sanitized.playerScore,
+        opponentScore: sanitized.opponentScore,
+        handNumber: sanitized.handNumber,
+        moveCount: sanitized.moveCount,
+        accuracy: sanitized.accuracy,
+        gameState: sanitized.gameState,
+        history: sanitized.history,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeUserTrucoGames(
+  uid: string,
+  onData: (games: TrucoGameRecord[]) => void
+): Unsubscribe {
+  const path = 'trucoGames';
+  const q = query(
+    collection(db, 'trucoGames'),
+    where('ownerId', '==', uid),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: TrucoGameRecord[] = snapshot.docs.map((d) => {
+        const data = d.data() as TrucoGameRecord & { updatedAt?: { toMillis?: () => number } };
+        return {
+          ...data,
+          updatedAtMs: data.updatedAt?.toMillis ? data.updatedAt.toMillis() : Date.now(),
+        };
+      });
+      list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+      onData(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function deleteCloudTrucoGame(gameId: string): Promise<void> {
+  const path = `trucoGames/${gameId}`;
+  try {
+    await deleteDoc(doc(db, 'trucoGames', gameId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createTrucoOnlineMatch(params: {
+  matchId: string;
+  host: User;
+}): Promise<TrucoOnlineMatchRecord> {
+  const { matchId, host } = params;
+  const path = `trucoOnlineMatches/${matchId}`;
+  const inviteCode = generateTrucoInviteCode();
+  const hostName = clampStr(
+    host.displayName || host.email?.split('@')[0] || 'Anfitrião',
+    BLUEPRINT_LIMITS.DISPLAY_NAME_MAX
+  );
+  const initialState = createInitialTrucoGame('player');
+
+  const docData: Record<string, unknown> = {
+    id: clampStr(matchId, BLUEPRINT_LIMITS.ID_MAX),
+    inviteCode,
+    hostId: host.uid,
+    hostName,
+    guestId: '',
+    guestName: '',
+    participantIds: [host.uid],
+    status: 'waiting',
+    result: 'ongoing',
+    resultReason: '',
+    hostScore: 0,
+    guestScore: 0,
+    handNumber: 1,
+    turn: 'host',
+    lastMoveBy: '',
+    lastActionLabel: '',
+    moveCount: 0,
+    gameState: initialState,
+    history: [],
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'trucoOnlineMatches', matchId), docData);
+    return {
+      ...(docData as unknown as TrucoOnlineMatchRecord),
+      updatedAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function findAndJoinTrucoMatchByCode(
+  codeOrId: string,
+  guest: User
+): Promise<TrucoOnlineMatchRecord | null> {
+  const clean = codeOrId.trim().toUpperCase();
+  const path = 'trucoOnlineMatches';
+  try {
+    let matchSnap = await getDoc(doc(db, 'trucoOnlineMatches', codeOrId.trim()));
+    if (!matchSnap.exists()) {
+      const q = query(
+        collection(db, 'trucoOnlineMatches'),
+        where('inviteCode', '==', clean),
+        limit(5)
+      );
+      const querySnap = await getDocs(q);
+      const waitingDoc =
+        querySnap.docs.find((d) => d.data().status === 'waiting') || querySnap.docs[0];
+      if (!waitingDoc) return null;
+      matchSnap = waitingDoc;
+    }
+
+    const match = matchSnap.data() as TrucoOnlineMatchRecord;
+    if (match.participantIds.includes(guest.uid)) {
+      return match;
+    }
+    if (match.status !== 'waiting' || match.guestId !== '') {
+      throw new Error('Esta sala de Truco já está em andamento com outro jogador.');
+    }
+
+    const guestName = clampStr(
+      guest.displayName || guest.email?.split('@')[0] || 'Convidado',
+      BLUEPRINT_LIMITS.DISPLAY_NAME_MAX
+    );
+
+    const updatePayload = {
+      guestId: guest.uid,
+      guestName,
+      participantIds: [match.hostId, guest.uid],
+      status: 'active' as const,
+      updatedAt: serverTimestamp(),
+    };
+
+    await updateDoc(doc(db, 'trucoOnlineMatches', match.id), updatePayload);
+    return {
+      ...match,
+      ...updatePayload,
+      updatedAtMs: Date.now(),
+    };
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('andamento')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function submitTrucoOnlineAction(params: {
+  matchId: string;
+  userId: string;
+  turn: 'host' | 'guest';
+  status: 'active' | 'completed';
+  result: 'ongoing' | 'host_win' | 'guest_win';
+  resultReason: string;
+  hostScore: number;
+  guestScore: number;
+  handNumber: number;
+  lastActionLabel: string;
+  moveCount: number;
+  gameState: TrucoGameState;
+  history: TrucoAnalyzedStep[];
+}): Promise<void> {
+  const path = `trucoOnlineMatches/${params.matchId}`;
+  try {
+    await updateDoc(doc(db, 'trucoOnlineMatches', params.matchId), {
+      turn: params.turn,
+      status: params.status,
+      result: params.result,
+      resultReason: clampStr(params.resultReason, BLUEPRINT_LIMITS.REASON_MAX),
+      hostScore: Math.max(0, Math.min(12, Math.round(params.hostScore))),
+      guestScore: Math.max(0, Math.min(12, Math.round(params.guestScore))),
+      handNumber: Math.max(1, Math.min(100, Math.round(params.handNumber))),
+      lastMoveBy: params.userId,
+      lastActionLabel: clampStr(params.lastActionLabel, BLUEPRINT_LIMITS.REASON_MAX),
+      moveCount: Math.max(0, Math.min(300, Math.round(params.moveCount))),
+      gameState: params.gameState,
+      history: sanitizeTrucoHistory(params.history),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function resignTrucoOnlineMatch(params: {
+  matchId: string;
+  userId: string;
+  result: 'host_win' | 'guest_win';
+}): Promise<void> {
+  const path = `trucoOnlineMatches/${params.matchId}`;
+  try {
+    await updateDoc(doc(db, 'trucoOnlineMatches', params.matchId), {
+      status: 'completed',
+      result: params.result,
+      resultReason: 'Desistência',
+      lastMoveBy: params.userId,
+      lastActionLabel: 'Desistiu da partida',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function cancelWaitingTrucoMatch(matchId: string): Promise<void> {
+  const path = `trucoOnlineMatches/${matchId}`;
+  try {
+    await deleteDoc(doc(db, 'trucoOnlineMatches', matchId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeTrucoOnlineMatch(
+  matchId: string,
+  onData: (match: TrucoOnlineMatchRecord | null) => void
+): Unsubscribe {
+  const path = `trucoOnlineMatches/${matchId}`;
+  return onSnapshot(
+    doc(db, 'trucoOnlineMatches', matchId),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snap.data() as TrucoOnlineMatchRecord & {
+        updatedAt?: { toMillis?: () => number };
+      };
+      onData({
+        ...data,
+        updatedAtMs: data.updatedAt?.toMillis ? data.updatedAt.toMillis() : Date.now(),
+      });
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+  );
+}
+
+export function subscribeUserTrucoOnlineMatches(
+  uid: string,
+  onData: (matches: TrucoOnlineMatchRecord[]) => void
+): Unsubscribe {
+  const path = 'trucoOnlineMatches';
+  const q = query(
+    collection(db, 'trucoOnlineMatches'),
+    where('participantIds', 'array-contains', uid),
+    limit(30)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => {
+        const data = d.data() as TrucoOnlineMatchRecord & {
+          updatedAt?: { toMillis?: () => number };
+        };
+        return {
+          ...data,
+          updatedAtMs: data.updatedAt?.toMillis ? data.updatedAt.toMillis() : Date.now(),
+        };
+      });
+      list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+      onData(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}

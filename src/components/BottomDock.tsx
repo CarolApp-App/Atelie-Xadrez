@@ -126,7 +126,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
       {/* Mobile Fixed Thumb-Zone Bottom Bar (<= 15% sticky height, >= 44px touch targets) */}
       <nav
         aria-label="Controles móveis"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-15 bg-[#111319] border-t border-white/12 grid grid-cols-5 items-center px-1"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 min-h-15 pb-safe bg-[#111319] border-t border-white/12 grid grid-cols-5 items-center px-1"
       >
         <button
           type="button"

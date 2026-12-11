@@ -21,10 +21,10 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'Atelier Xadrez',
-          short_name: 'Xadrez',
+          name: 'Atelier Xadrez & Truco',
+          short_name: 'Atelier',
           description:
-            'App de xadrez 2D para Android com modo aprendizado, computador, salvamento em nuvem e partidas online em tempo real.',
+            'App de Xadrez 2D e Truco Paulista para iOS e Android com modo aprendizado, análise ao vivo, nuvem e multiplayer online.',
           theme_color: '#0e1014',
           background_color: '#0e1014',
           display: 'standalone',

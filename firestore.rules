@@ -267,5 +267,171 @@ service cloud.firestore {
         && existing().hostId == request.auth.uid
         && existing().status == 'waiting';
     }
+
+    function isValidTrucoGame(data, gameId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'mode', 'difficulty', 'status', 'result',
+          'resultReason', 'playerScore', 'opponentScore', 'handNumber',
+          'moveCount', 'accuracy', 'gameState', 'history', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'mode', 'difficulty', 'status', 'result',
+          'resultReason', 'playerScore', 'opponentScore', 'handNumber',
+          'moveCount', 'accuracy', 'gameState', 'history', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == gameId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.mode is string && data.mode in ['ai', 'learning', 'local']
+        && data.difficulty is string && data.difficulty in ['beginner', 'intermediate', 'advanced', 'master']
+        && data.status is string && data.status in ['active', 'completed']
+        && data.result is string && data.result in ['ongoing', 'player_win', 'opponent_win']
+        && data.resultReason is string && data.resultReason.size() <= 60
+        && data.playerScore is number && data.playerScore >= 0 && data.playerScore <= 12
+        && data.opponentScore is number && data.opponentScore >= 0 && data.opponentScore <= 12
+        && data.handNumber is number && data.handNumber >= 1 && data.handNumber <= 100
+        && data.moveCount is number && data.moveCount >= 0 && data.moveCount <= 300
+        && data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100
+        && data.gameState is map
+        && data.history is list && data.history.size() <= 300
+        && (data.history.size() == 0 || data.history[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTrucoOnlineMatch(data, matchId) {
+      return data.keys().hasAll([
+          'id', 'inviteCode', 'hostId', 'hostName', 'guestId', 'guestName',
+          'participantIds', 'status', 'result', 'resultReason',
+          'hostScore', 'guestScore', 'handNumber', 'turn', 'lastMoveBy',
+          'lastActionLabel', 'moveCount', 'gameState', 'history', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'inviteCode', 'hostId', 'hostName', 'guestId', 'guestName',
+          'participantIds', 'status', 'result', 'resultReason',
+          'hostScore', 'guestScore', 'handNumber', 'turn', 'lastMoveBy',
+          'lastActionLabel', 'moveCount', 'gameState', 'history', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == matchId && isValidId(data.id)
+        && data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 16 && data.inviteCode.matches('^[a-zA-Z0-9\\-]+$')
+        && data.hostId is string && isValidId(data.hostId)
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 80
+        && data.guestId is string && data.guestId.size() <= 128
+        && data.guestName is string && data.guestName.size() <= 80
+        && data.participantIds is list && data.participantIds.size() >= 1 && data.participantIds.size() <= 2
+        && data.participantIds[0] is string
+        && data.status is string && data.status in ['waiting', 'active', 'completed']
+        && data.result is string && data.result in ['ongoing', 'host_win', 'guest_win']
+        && data.resultReason is string && data.resultReason.size() <= 60
+        && data.hostScore is number && data.hostScore >= 0 && data.hostScore <= 12
+        && data.guestScore is number && data.guestScore >= 0 && data.guestScore <= 12
+        && data.handNumber is number && data.handNumber >= 1 && data.handNumber <= 100
+        && data.turn is string && data.turn in ['host', 'guest']
+        && data.lastMoveBy is string && data.lastMoveBy.size() <= 128
+        && data.lastActionLabel is string && data.lastActionLabel.size() <= 60
+        && data.moveCount is number && data.moveCount >= 0 && data.moveCount <= 300
+        && data.gameState is map
+        && data.history is list && data.history.size() <= 300
+        && (data.history.size() == 0 || data.history[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /trucoGames/{gameId} {
+      allow get: if isSignedIn() && isValidId(gameId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(gameId)
+        && isValidTrucoGame(incoming(), gameId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(gameId)
+        && isValidTrucoGame(incoming(), gameId)
+        && existing().ownerId == request.auth.uid
+        && existing().status == 'active'
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().mode == existing().mode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'result', 'resultReason', 'playerScore', 'opponentScore',
+          'handNumber', 'moveCount', 'accuracy', 'gameState', 'history', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(gameId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /trucoOnlineMatches/{matchId} {
+      allow get: if isSignedIn() && isValidId(matchId) && (
+        request.auth.uid in existing().participantIds || existing().status == 'waiting'
+      );
+      allow list: if isSignedIn() && (
+        request.auth.uid in resource.data.participantIds || resource.data.status == 'waiting'
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(matchId)
+        && isValidTrucoOnlineMatch(incoming(), matchId)
+        && incoming().hostId == request.auth.uid
+        && incoming().guestId == ''
+        && incoming().status == 'waiting'
+        && incoming().result == 'ongoing'
+        && incoming().participantIds.size() == 1
+        && incoming().participantIds[0] == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(matchId)
+        && isValidTrucoOnlineMatch(incoming(), matchId)
+        && incoming().id == existing().id
+        && incoming().inviteCode == existing().inviteCode
+        && incoming().hostId == existing().hostId
+        && incoming().hostName == existing().hostName
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().status == 'waiting'
+            && existing().guestId == ''
+            && request.auth.uid != existing().hostId
+            && incoming().guestId == request.auth.uid
+            && incoming().status == 'active'
+            && incoming().participantIds.size() == 2
+            && existing().hostId in incoming().participantIds
+            && request.auth.uid in incoming().participantIds
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'guestId', 'guestName', 'participantIds', 'status', 'updatedAt'
+            ])
+          )
+          || (
+            existing().status == 'active'
+            && request.auth.uid in existing().participantIds
+            && incoming().guestId == existing().guestId
+            && incoming().participantIds == existing().participantIds
+            && (
+              (
+                ((existing().turn == 'host' && request.auth.uid == existing().hostId)
+                  || (existing().turn == 'guest' && request.auth.uid == existing().guestId))
+                && incoming().lastMoveBy == request.auth.uid
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'turn', 'status', 'result', 'resultReason', 'hostScore', 'guestScore',
+                  'handNumber', 'lastMoveBy', 'lastActionLabel', 'moveCount',
+                  'gameState', 'history', 'updatedAt'
+                ])
+              )
+              || (
+                incoming().status == 'completed'
+                && incoming().lastMoveBy == request.auth.uid
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'result', 'resultReason', 'lastMoveBy', 'lastActionLabel', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+      allow delete: if isSignedIn()
+        && isValidId(matchId)
+        && existing().hostId == request.auth.uid
+        && existing().status == 'waiting';
+    }
   }
 }

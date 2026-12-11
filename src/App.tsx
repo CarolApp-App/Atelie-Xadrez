@@ -11,6 +11,9 @@ import { PromotionModal } from './components/PromotionModal';
 import { TopBar } from './components/TopBar';
 import { AndroidAppModal } from './components/AndroidAppModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { TrucoCoachBar } from './components/TrucoCoachBar';
+import { TrucoDrawer } from './components/TrucoDrawer';
+import { TrucoTable2D } from './components/TrucoTable2D';
 import { chessAudio } from './services/audio';
 import {
   computeAccuracyFromMoves,
@@ -20,20 +23,44 @@ import { chessWorkerClient } from './services/chessWorkerClient';
 import {
   auth,
   cancelWaitingMatch,
+  cancelWaitingTrucoMatch,
   createOnlineMatch,
+  createTrucoOnlineMatch,
   deleteCloudGame,
+  deleteCloudTrucoGame,
   ensureUserProfile,
   findAndJoinMatchByCode,
+  findAndJoinTrucoMatchByCode,
+  resignTrucoOnlineMatch,
   saveCloudGame,
+  saveCloudTrucoGame,
   signInWithGoogle,
   signOutUser,
   submitOnlineMove,
+  submitTrucoOnlineAction,
   subscribeOnlineMatch,
+  subscribeTrucoOnlineMatch,
   subscribeUserGames,
   subscribeUserOnlineMatches,
+  subscribeUserTrucoGames,
+  subscribeUserTrucoOnlineMatches,
   updateOnlineMatchOutcome,
   updateUserPreferences,
 } from './services/firebase';
+import {
+  analyzeTrucoPosition,
+  askTrucoRaise,
+  computeTrucoAccuracy,
+  createInitialTrucoGame,
+  evaluateTrucoHandScore,
+  evaluateTrucoPlayerAction,
+  getActiveActor,
+  otherSide,
+  pickTrucoAiAction,
+  playTrucoCard,
+  respondToMaoDe11,
+  respondToTrucoBet,
+} from './services/trucoEngine';
 import type {
   AnalyzedMove,
   BoardTheme,
@@ -46,9 +73,23 @@ import type {
   PieceType,
   TurnNotificationItem,
 } from './types/chess';
+import type {
+  TrucoAnalyzedStep,
+  TrucoGameRecord,
+  TrucoGameState,
+  TrucoMode,
+  TrucoOnlineMatchRecord,
+  TrucoSide,
+} from './types/truco';
 
 const INITIAL_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const LOCAL_AUTOSAVE_KEY = 'atelier_xadrez_autosave_v1';
+const TRUCO_AUTOSAVE_KEY = 'atelier_truco_autosave_v1';
+const ACTIVE_GAME_STORAGE_KEY = 'atelier_active_game_v1';
+
+function createTrucoGameId(): string {
+  return `truco_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
 
 const PIECE_WEIGHTS: Record<PieceType, number> = {
   p: 1,
@@ -159,6 +200,14 @@ export default function App() {
   const [onlineMatches, setOnlineMatches] = useState<OnlineMatchRecord[]>([]);
 
   // UI & Visual Settings
+  const [activeGame, setActiveGame] = useState<'chess' | 'truco'>(() => {
+    if (typeof window === 'undefined') return 'chess';
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('truco')) return 'truco';
+    if (params.get('match')) return 'chess';
+    const saved = localStorage.getItem(ACTIVE_GAME_STORAGE_KEY);
+    return saved === 'truco' ? 'truco' : 'chess';
+  });
   const [theme, setTheme] = useState<BoardTheme>('walnut');
   const [boardOrientation, setBoardOrientation] = useState<PieceColor>('w');
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -166,6 +215,32 @@ export default function App() {
   const [drawerTab, setDrawerTab] = useState<'new' | 'history' | 'study'>('new');
   const [topTab, setTopTab] = useState<'play' | 'matches' | 'learn'>('play');
   const [androidModalOpen, setAndroidModalOpen] = useState(false);
+
+  // Truco State
+  const [trucoGameId, setTrucoGameId] = useState<string>(() => createTrucoGameId());
+  const [trucoSavedInCloud, setTrucoSavedInCloud] = useState(false);
+  const [trucoMode, setTrucoMode] = useState<TrucoMode>('learning');
+  const [trucoDifficulty, setTrucoDifficulty] = useState<DifficultyLevel>('intermediate');
+  const [trucoState, setTrucoState] = useState<TrucoGameState>(() => createInitialTrucoGame('player'));
+  const [trucoHistory, setTrucoHistory] = useState<TrucoAnalyzedStep[]>([]);
+  const [trucoUndoStack, setTrucoUndoStack] = useState<
+    Array<{ state: TrucoGameState; historyLen: number }>
+  >([]);
+  const [trucoShowHint, setTrucoShowHint] = useState(false);
+  const [trucoAiThinking, setTrucoAiThinking] = useState(false);
+  const [trucoCloudGames, setTrucoCloudGames] = useState<TrucoGameRecord[]>([]);
+  const [trucoOnlineMatches, setTrucoOnlineMatches] = useState<TrucoOnlineMatchRecord[]>([]);
+  const [trucoOnlineMatchId, setTrucoOnlineMatchId] = useState<string | null>(null);
+  const [trucoOnlineMatch, setTrucoOnlineMatch] = useState<TrucoOnlineMatchRecord | null>(null);
+  const [trucoInviteCopied, setTrucoInviteCopied] = useState(false);
+  const [trucoDrawerOpen, setTrucoDrawerOpen] = useState(false);
+  const [trucoDrawerTab, setTrucoDrawerTab] = useState<'new' | 'lessons' | 'history' | 'study'>('new');
+  const [trucoStudyGame, setTrucoStudyGame] = useState<{
+    title: string;
+    history: TrucoAnalyzedStep[];
+    accuracy: number;
+  } | null>(null);
+  const [trucoStudyIndex, setTrucoStudyIndex] = useState(0);
 
   // Active Game State
   const [gameId, setGameId] = useState<string>(() => createGameId());
@@ -221,6 +296,9 @@ export default function App() {
   const prevOnlineTurnMapRef = useRef<Map<string, { turn: PieceColor; moveCount: number; status: string }>>(
     new Map()
   );
+  const prevTrucoTurnMapRef = useRef<Map<string, { turn: 'host' | 'guest'; moveCount: number; status: string }>>(
+    new Map()
+  );
   const whiteTimeLeftRef = useRef(whiteTimeLeft);
   const blackTimeLeftRef = useRef(blackTimeLeft);
   whiteTimeLeftRef.current = whiteTimeLeft;
@@ -228,6 +306,17 @@ export default function App() {
   const moveLockRef = useRef(false);
   const analyzedMovesRef = useRef(analyzedMoves);
   analyzedMovesRef.current = analyzedMoves;
+  const chessMyTurnRef = useRef(false);
+  const trucoMyTurnRef = useRef(false);
+
+  const handleSelectGame = useCallback((game: 'chess' | 'truco') => {
+    setActiveGame(game);
+    try {
+      localStorage.setItem(ACTIVE_GAME_STORAGE_KEY, game);
+    } catch {
+      // Ignore storage failures
+    }
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -239,34 +328,53 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [toastMsg]);
 
-  // Restore unfinished local game on initial mount
+  // Restore unfinished local Chess and Truco games on initial mount
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('match')) return;
-
-    try {
-      const raw = localStorage.getItem(LOCAL_AUTOSAVE_KEY);
-      if (!raw) return;
-      const saved = JSON.parse(raw) as GameRecord;
-      if (saved && saved.fen && saved.status === 'active') {
-        const testChess = new Chess(saved.fen);
-        setGameId(saved.id || createGameId());
-        setMode(saved.mode || 'learning');
-        setDifficulty(saved.difficulty || 'intermediate');
-        setPlayerColor(saved.playerColor || 'w');
-        setBoardOrientation(saved.playerColor || 'w');
-        setFen(testChess.fen());
-        setPgn(saved.pgn || '');
-        setAnalyzedMoves(Array.isArray(saved.moves) ? saved.moves : []);
-        setTimeControl(saved.timeControl || '10m');
-        setWhiteTimeLeft(typeof saved.whiteTimeLeft === 'number' ? saved.whiteTimeLeft : 600);
-        setBlackTimeLeft(typeof saved.blackTimeLeft === 'number' ? saved.blackTimeLeft : 600);
-        const last = saved.moves?.[saved.moves.length - 1];
-        if (last) setLastMove({ from: last.from, to: last.to });
-        if (saved.mode === 'learning') setTopTab('learn');
+    if (!params.get('match')) {
+      try {
+        const raw = localStorage.getItem(LOCAL_AUTOSAVE_KEY);
+        if (raw) {
+          const saved = JSON.parse(raw) as GameRecord;
+          if (saved && saved.fen && saved.status === 'active') {
+            const testChess = new Chess(saved.fen);
+            setGameId(saved.id || createGameId());
+            setMode(saved.mode || 'learning');
+            setDifficulty(saved.difficulty || 'intermediate');
+            setPlayerColor(saved.playerColor || 'w');
+            setBoardOrientation(saved.playerColor || 'w');
+            setFen(testChess.fen());
+            setPgn(saved.pgn || '');
+            setAnalyzedMoves(Array.isArray(saved.moves) ? saved.moves : []);
+            setTimeControl(saved.timeControl || '10m');
+            setWhiteTimeLeft(typeof saved.whiteTimeLeft === 'number' ? saved.whiteTimeLeft : 600);
+            setBlackTimeLeft(typeof saved.blackTimeLeft === 'number' ? saved.blackTimeLeft : 600);
+            const last = saved.moves?.[saved.moves.length - 1];
+            if (last) setLastMove({ from: last.from, to: last.to });
+            if (saved.mode === 'learning') setTopTab('learn');
+          }
+        }
+      } catch {
+        // Ignore corrupted local autosave
       }
-    } catch {
-      // Ignore corrupted local autosave
+    }
+
+    if (!params.get('truco')) {
+      try {
+        const rawTruco = localStorage.getItem(TRUCO_AUTOSAVE_KEY);
+        if (rawTruco) {
+          const savedTruco = JSON.parse(rawTruco) as TrucoGameRecord;
+          if (savedTruco && savedTruco.gameState && savedTruco.status === 'active') {
+            setTrucoGameId(savedTruco.id || createTrucoGameId());
+            setTrucoMode(savedTruco.mode || 'learning');
+            setTrucoDifficulty(savedTruco.difficulty || 'intermediate');
+            setTrucoState(savedTruco.gameState);
+            setTrucoHistory(Array.isArray(savedTruco.history) ? savedTruco.history : []);
+          }
+        }
+      } catch {
+        // Ignore corrupted local Truco autosave
+      }
     }
   }, []);
 
@@ -291,13 +399,21 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Subscribe to user's Cloud Games & Online Matches
+  // Subscribe to user's Cloud Games & Online Matches (Chess + Truco)
   useEffect(() => {
     if (!user) {
       setCloudGames([]);
       setOnlineMatches([]);
+      setTrucoCloudGames([]);
+      setTrucoOnlineMatches([]);
       return;
     }
+
+    const updateDocTitle = () => {
+      const anyTurn = chessMyTurnRef.current || trucoMyTurnRef.current;
+      document.title = anyTurn ? '(Sua vez!) Atelier Jogos' : 'Atelier Jogos';
+    };
+
     const unsubGames = subscribeUserGames(user.uid, (games) => {
       setCloudGames(games);
     });
@@ -315,10 +431,10 @@ export default function App() {
         const prev = prevOnlineTurnMapRef.current.get(m.id);
         if (prev && (prev.moveCount !== m.moveCount || prev.status !== m.status)) {
           if (prev.status === 'waiting' && m.status === 'active') {
-            const title = 'Amigo entrou na partida!';
+            const title = 'Amigo entrou no Xadrez!';
             const msg = `${m.guestName || 'Seu amigo'} aceitou o convite (${m.inviteCode}).`;
             setNotifications((cur) => [
-              { id: `${m.id}_${Date.now()}`, matchId: m.id, title, message: msg, timestamp: Date.now(), read: false },
+              { id: `${m.id}_${Date.now()}`, matchId: m.id, gameType: 'chess', title, message: msg, timestamp: Date.now(), read: false },
               ...cur.slice(0, 19),
             ]);
             showToast(title);
@@ -326,10 +442,10 @@ export default function App() {
           } else if (m.status === 'active' && myColor) {
             if (m.turn === myColor && m.lastMoveBy !== user.uid) {
               const opponentName = myColor === 'w' ? m.blackPlayerName : m.whitePlayerName;
-              const title = 'Sua vez de jogar!';
+              const title = 'Sua vez no Xadrez!';
               const msg = `${opponentName} jogou ${m.lastMoveSan} na sala ${m.inviteCode}.`;
               setNotifications((cur) => [
-                { id: `${m.id}_${Date.now()}`, matchId: m.id, title, message: msg, timestamp: Date.now(), read: false },
+                { id: `${m.id}_${Date.now()}`, matchId: m.id, gameType: 'chess', title, message: msg, timestamp: Date.now(), read: false },
                 ...cur.slice(0, 19),
               ]);
               showToast(`${title} (${m.lastMoveSan})`);
@@ -347,42 +463,120 @@ export default function App() {
         });
       });
 
-      document.title = anyMyTurn ? '(Sua vez!) Atelier Xadrez' : 'Atelier Xadrez';
+      chessMyTurnRef.current = anyMyTurn;
+      updateDocTitle();
+    });
+
+    const unsubTrucoGames = subscribeUserTrucoGames(user.uid, (games) => {
+      setTrucoCloudGames(games);
+    });
+
+    const unsubTrucoOnline = subscribeUserTrucoOnlineMatches(user.uid, (matches) => {
+      setTrucoOnlineMatches(matches);
+
+      let anyMyTrucoTurn = false;
+      matches.forEach((m) => {
+        const myRole: 'host' | 'guest' | null =
+          m.hostId === user.uid ? 'host' : m.guestId === user.uid ? 'guest' : null;
+        if (m.status === 'active' && myRole && m.turn === myRole) {
+          anyMyTrucoTurn = true;
+        }
+
+        const prev = prevTrucoTurnMapRef.current.get(m.id);
+        if (prev && (prev.moveCount !== m.moveCount || prev.status !== m.status)) {
+          if (prev.status === 'waiting' && m.status === 'active') {
+            const title = 'Amigo entrou no Truco!';
+            const msg = `${m.guestName || 'Seu amigo'} entrou na sala ${m.inviteCode}.`;
+            setNotifications((cur) => [
+              { id: `${m.id}_${Date.now()}`, matchId: m.id, gameType: 'truco', title, message: msg, timestamp: Date.now(), read: false },
+              ...cur.slice(0, 19),
+            ]);
+            showToast(title);
+            chessAudio.playTurnNotification();
+          } else if (m.status === 'active' && myRole) {
+            if (m.turn === myRole && m.lastMoveBy !== user.uid) {
+              const opponentName = myRole === 'host' ? m.guestName : m.hostName;
+              const title = 'Sua vez no Truco!';
+              const msg = `${opponentName}: ${m.lastActionLabel || 'jogou'} (${m.inviteCode}).`;
+              setNotifications((cur) => [
+                { id: `${m.id}_${Date.now()}`, matchId: m.id, gameType: 'truco', title, message: msg, timestamp: Date.now(), read: false },
+                ...cur.slice(0, 19),
+              ]);
+              showToast(`${title} ${m.lastActionLabel}`);
+              chessAudio.playTurnNotification();
+              if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
+                new Notification(title, { body: msg });
+              }
+            }
+          }
+        }
+        prevTrucoTurnMapRef.current.set(m.id, {
+          turn: m.turn,
+          moveCount: m.moveCount,
+          status: m.status,
+        });
+      });
+
+      trucoMyTurnRef.current = anyMyTrucoTurn;
+      updateDocTitle();
     });
 
     return () => {
       unsubGames();
       unsubOnline();
+      unsubTrucoGames();
+      unsubTrucoOnline();
     };
   }, [user, showToast]);
 
-  // Handle ?match=<id> URL invite links
+  // Handle ?match=<id> and ?truco=<id> URL invite links
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const matchParam = params.get('match');
-    if (!matchParam || !authReady) return;
+    const trucoParam = params.get('truco');
+    if ((!matchParam && !trucoParam) || !authReady) return;
 
     if (!user) {
       showToast('Entre com Google para acessar a sala de partida online.');
       return;
     }
 
-    findAndJoinMatchByCode(matchParam, user)
-      .then((joined) => {
-        if (joined) {
-          setActiveOnlineMatchId(joined.id);
-          setMode('online');
-          setStudyGame(null);
-          const myColor: PieceColor = joined.blackPlayerId === user.uid ? 'b' : 'w';
-          setPlayerColor(myColor);
-          setBoardOrientation(myColor);
-          showToast('Conectado à partida online em tempo real!');
-        }
-      })
-      .catch((err) => {
-        showToast(err instanceof Error ? err.message : 'Não foi possível entrar na sala.');
-      });
-  }, [authReady, user, showToast]);
+    if (trucoParam) {
+      handleSelectGame('truco');
+      findAndJoinTrucoMatchByCode(trucoParam, user)
+        .then((joined) => {
+          if (joined) {
+            setTrucoOnlineMatchId(joined.id);
+            setTrucoMode('online');
+            setTrucoStudyGame(null);
+            showToast('Conectado à mesa de Truco online!');
+          }
+        })
+        .catch((err) => {
+          showToast(err instanceof Error ? err.message : 'Não foi possível entrar na sala de Truco.');
+        });
+      return;
+    }
+
+    if (matchParam) {
+      handleSelectGame('chess');
+      findAndJoinMatchByCode(matchParam, user)
+        .then((joined) => {
+          if (joined) {
+            setActiveOnlineMatchId(joined.id);
+            setMode('online');
+            setStudyGame(null);
+            const myColor: PieceColor = joined.blackPlayerId === user.uid ? 'b' : 'w';
+            setPlayerColor(myColor);
+            setBoardOrientation(myColor);
+            showToast('Conectado à partida online em tempo real!');
+          }
+        })
+        .catch((err) => {
+          showToast(err instanceof Error ? err.message : 'Não foi possível entrar na sala.');
+        });
+    }
+  }, [authReady, user, showToast, handleSelectGame]);
 
   // Real-time Active Online Match Subscription
   useEffect(() => {
@@ -1148,6 +1342,450 @@ export default function App() {
     return `Computador (${diffNames[difficulty]})`;
   };
 
+  // ============================================================================
+  // Truco Real-Time Online Subscription, Persistence, AI & Handlers
+  // ============================================================================
+
+  useEffect(() => {
+    if (!trucoOnlineMatchId) {
+      setTrucoOnlineMatch(null);
+      return;
+    }
+    const unsub = subscribeTrucoOnlineMatch(trucoOnlineMatchId, (match) => {
+      if (!match) {
+        setTrucoOnlineMatch(null);
+        setTrucoOnlineMatchId(null);
+        showToast('A sala de Truco foi encerrada.');
+        return;
+      }
+      setTrucoOnlineMatch(match);
+      if (match.gameState) setTrucoState(match.gameState);
+      setTrucoHistory(match.history || []);
+    });
+    return () => unsub();
+  }, [trucoOnlineMatchId, showToast]);
+
+  const trucoMySide: TrucoSide = useMemo(() => {
+    if (trucoMode === 'online' && trucoOnlineMatch && user) {
+      return trucoOnlineMatch.guestId === user.uid ? 'opponent' : 'player';
+    }
+    return 'player';
+  }, [trucoMode, trucoOnlineMatch, user]);
+
+  const persistSinglePlayerTruco = useCallback(
+    async (params: {
+      id: string;
+      modeVal: 'ai' | 'learning' | 'local';
+      nextState: TrucoGameState;
+      nextHistory: TrucoAnalyzedStep[];
+      isNewDoc: boolean;
+    }) => {
+      const accuracy = computeTrucoAccuracy(params.nextHistory, 'player');
+      const status: 'active' | 'completed' = params.nextState.matchWinner ? 'completed' : 'active';
+      const result: 'ongoing' | 'player_win' | 'opponent_win' =
+        params.nextState.matchWinner === 'player'
+          ? 'player_win'
+          : params.nextState.matchWinner === 'opponent'
+            ? 'opponent_win'
+            : 'ongoing';
+
+      const record: TrucoGameRecord = {
+        id: params.id,
+        ownerId: user?.uid || 'local_guest',
+        mode: params.modeVal,
+        difficulty: trucoDifficulty,
+        status,
+        result,
+        resultReason: params.nextState.resultReason,
+        playerScore: params.nextState.playerScore,
+        opponentScore: params.nextState.opponentScore,
+        handNumber: params.nextState.handNumber,
+        moveCount: params.nextHistory.length,
+        accuracy,
+        gameState: params.nextState,
+        history: params.nextHistory,
+      };
+
+      try {
+        localStorage.setItem(TRUCO_AUTOSAVE_KEY, JSON.stringify(record));
+      } catch {
+        // Ignore quota limits
+      }
+
+      if (user) {
+        try {
+          await saveCloudTrucoGame(record, params.isNewDoc);
+          setTrucoSavedInCloud(true);
+        } catch (err) {
+          console.error(err);
+        }
+      }
+    },
+    [user, trucoDifficulty]
+  );
+
+  const commitTrucoTransition = useCallback(
+    (params: {
+      stateBefore: TrucoGameState;
+      nextState: TrucoGameState;
+      side: TrucoSide;
+      actionType: 'play_card' | 'ask_truco' | 'accept_bet' | 'raise_bet' | 'fold_bet' | 'accept_11' | 'fold_11';
+      cardId?: string;
+      playHidden?: boolean;
+      actionLabel: string;
+    }) => {
+      const { stateBefore, nextState, side, actionType, cardId, playHidden, actionLabel } = params;
+
+      if (nextState.matchWinner) {
+        chessAudio.playGameEnd(nextState.matchWinner === trucoMySide);
+      } else if (actionType === 'ask_truco' || actionType === 'raise_bet') {
+        chessAudio.playTrucoCall();
+      } else if (nextState.handNumber > stateBefore.handNumber) {
+        chessAudio.playHandWin();
+      } else {
+        chessAudio.playCard();
+      }
+
+      const analyzed = evaluateTrucoPlayerAction({
+        stateBefore,
+        stateAfter: nextState,
+        side,
+        actionType,
+        cardId,
+        playHidden,
+        actionLabel,
+      });
+      const step: TrucoAnalyzedStep = {
+        ...analyzed,
+        stepNumber: trucoHistory.length + 1,
+      };
+      const updatedHistory = [...trucoHistory, step];
+
+      if (trucoMode !== 'online') {
+        setTrucoUndoStack((prev) => [
+          ...prev.slice(-24),
+          { state: stateBefore, historyLen: trucoHistory.length },
+        ]);
+      }
+
+      setTrucoState(nextState);
+      setTrucoHistory(updatedHistory);
+
+      if (trucoMode === 'online' && trucoOnlineMatch && user) {
+        const nextActor = getActiveActor(nextState);
+        const turnRole: 'host' | 'guest' = nextActor === 'opponent' ? 'guest' : 'host';
+        const status: 'active' | 'completed' = nextState.matchWinner ? 'completed' : 'active';
+        const result: 'ongoing' | 'host_win' | 'guest_win' =
+          nextState.matchWinner === 'player'
+            ? 'host_win'
+            : nextState.matchWinner === 'opponent'
+              ? 'guest_win'
+              : 'ongoing';
+
+        submitTrucoOnlineAction({
+          matchId: trucoOnlineMatch.id,
+          userId: user.uid,
+          turn: turnRole,
+          status,
+          result,
+          resultReason: nextState.resultReason,
+          hostScore: nextState.playerScore,
+          guestScore: nextState.opponentScore,
+          handNumber: nextState.handNumber,
+          lastActionLabel: actionLabel,
+          moveCount: updatedHistory.length,
+          gameState: nextState,
+          history: updatedHistory,
+        }).catch((err) => {
+          showToast(err instanceof Error ? err.message : 'Erro ao sincronizar jogada.');
+        });
+        return;
+      }
+
+      if (trucoMode !== 'online') {
+        persistSinglePlayerTruco({
+          id: trucoGameId,
+          modeVal: trucoMode,
+          nextState,
+          nextHistory: updatedHistory,
+          isNewDoc: !trucoSavedInCloud,
+        }).catch(() => {});
+      }
+    },
+    [
+      trucoHistory,
+      trucoMode,
+      trucoMySide,
+      trucoOnlineMatch,
+      user,
+      trucoGameId,
+      trucoSavedInCloud,
+      persistSinglePlayerTruco,
+      showToast,
+    ]
+  );
+
+  // Truco AI Turn Effect
+  useEffect(() => {
+    if (activeGame !== 'truco' || trucoStudyGame || trucoState.matchWinner) return;
+    if (trucoMode !== 'ai' && trucoMode !== 'learning') return;
+    const actor = getActiveActor(trucoState);
+    if (actor !== 'opponent') return;
+
+    setTrucoAiThinking(true);
+    const timer = window.setTimeout(() => {
+      setTrucoAiThinking(false);
+      const decision = pickTrucoAiAction(trucoState, trucoDifficulty);
+      if (!decision) return;
+
+      if (decision.kind === 'play') {
+        const res = playTrucoCard(trucoState, 'opponent', decision.cardId, decision.hidden);
+        if (res) {
+          commitTrucoTransition({
+            stateBefore: trucoState,
+            nextState: res.nextState,
+            side: 'opponent',
+            actionType: 'play_card',
+            cardId: decision.cardId,
+            playHidden: decision.hidden,
+            actionLabel: res.actionLabel,
+          });
+        }
+      } else if (decision.kind === 'ask_truco') {
+        const res = askTrucoRaise(trucoState, 'opponent');
+        if (res) {
+          commitTrucoTransition({
+            stateBefore: trucoState,
+            nextState: res.nextState,
+            side: 'opponent',
+            actionType: 'ask_truco',
+            actionLabel: res.actionLabel,
+          });
+        }
+      } else if (decision.kind === 'respond_bet') {
+        const res = respondToTrucoBet(trucoState, 'opponent', decision.decision);
+        if (res) {
+          commitTrucoTransition({
+            stateBefore: trucoState,
+            nextState: res.nextState,
+            side: 'opponent',
+            actionType:
+              decision.decision === 'accept'
+                ? 'accept_bet'
+                : decision.decision === 'raise'
+                  ? 'raise_bet'
+                  : 'fold_bet',
+            actionLabel: res.actionLabel,
+          });
+        }
+      } else if (decision.kind === 'respond_11') {
+        const res = respondToMaoDe11(trucoState, 'opponent', decision.decision);
+        if (res) {
+          commitTrucoTransition({
+            stateBefore: trucoState,
+            nextState: res.nextState,
+            side: 'opponent',
+            actionType: decision.decision === 'accept' ? 'accept_11' : 'fold_11',
+            actionLabel: res.actionLabel,
+          });
+        }
+      }
+    }, 620);
+
+    return () => {
+      window.clearTimeout(timer);
+      setTrucoAiThinking(false);
+    };
+  }, [
+    activeGame,
+    trucoStudyGame,
+    trucoState,
+    trucoMode,
+    trucoDifficulty,
+    commitTrucoTransition,
+  ]);
+
+  const handleTrucoUndo = useCallback(() => {
+    if (trucoMode === 'online' || trucoStudyGame || trucoUndoStack.length === 0 || trucoAiThinking) return;
+
+    // Pop back to player's turn if AI acted last
+    let targetIdx = trucoUndoStack.length - 1;
+    if (
+      (trucoMode === 'ai' || trucoMode === 'learning') &&
+      targetIdx > 0 &&
+      getActiveActor(trucoUndoStack[targetIdx].state) === 'opponent'
+    ) {
+      targetIdx -= 1;
+    }
+
+    const entry = trucoUndoStack[targetIdx];
+    const nextStack = trucoUndoStack.slice(0, targetIdx);
+    const nextHistory = trucoHistory.slice(0, entry.historyLen);
+
+    setTrucoUndoStack(nextStack);
+    setTrucoState(entry.state);
+    setTrucoHistory(nextHistory);
+
+    persistSinglePlayerTruco({
+      id: trucoGameId,
+      modeVal: trucoMode,
+      nextState: entry.state,
+      nextHistory,
+      isNewDoc: !trucoSavedInCloud,
+    }).catch(() => {});
+  }, [
+    trucoMode,
+    trucoStudyGame,
+    trucoUndoStack,
+    trucoAiThinking,
+    trucoHistory,
+    trucoGameId,
+    trucoSavedInCloud,
+    persistSinglePlayerTruco,
+  ]);
+
+  const handleStartTrucoLocalOrAi = useCallback(
+    (params: { mode: 'ai' | 'learning' | 'local'; difficulty: DifficultyLevel }) => {
+      if (trucoOnlineMatch && trucoOnlineMatch.status === 'waiting') {
+        cancelWaitingTrucoMatch(trucoOnlineMatch.id).catch(() => {});
+      }
+      setTrucoOnlineMatchId(null);
+      setTrucoOnlineMatch(null);
+      setTrucoStudyGame(null);
+      setTrucoStudyIndex(0);
+      setTrucoGameId(createTrucoGameId());
+      setTrucoSavedInCloud(false);
+      setTrucoMode(params.mode);
+      setTrucoDifficulty(params.difficulty);
+      setTrucoState(createInitialTrucoGame('player'));
+      setTrucoHistory([]);
+      setTrucoUndoStack([]);
+      setTrucoShowHint(params.mode === 'learning');
+      setTopTab(params.mode === 'learning' ? 'learn' : 'play');
+    },
+    [trucoOnlineMatch]
+  );
+
+  const handleCreateTrucoOnlineMatch = useCallback(async () => {
+    if (!user) return;
+    const matchId = `truco_m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const created = await createTrucoOnlineMatch({ matchId, host: user });
+    setTrucoStudyGame(null);
+    setTrucoMode('online');
+    setTrucoOnlineMatchId(created.id);
+    setTrucoOnlineMatch(created);
+    setTrucoState(created.gameState);
+    setTrucoHistory([]);
+    setTrucoUndoStack([]);
+    setTrucoDrawerOpen(false);
+    showToast(`Sala de Truco ${created.inviteCode} criada! Compartilhe o link.`);
+  }, [user, showToast]);
+
+  const handleJoinTrucoOnlineMatch = useCallback(
+    async (code: string) => {
+      if (!user) return;
+      const joined = await findAndJoinTrucoMatchByCode(code, user);
+      if (!joined) {
+        throw new Error('Código não encontrado ou sala ocupada.');
+      }
+      setTrucoStudyGame(null);
+      setTrucoMode('online');
+      setTrucoOnlineMatchId(joined.id);
+      setTrucoUndoStack([]);
+      showToast(`Você entrou na mesa de Truco (${joined.inviteCode})!`);
+    },
+    [user, showToast]
+  );
+
+  const handleCopyTrucoInviteLink = useCallback(() => {
+    if (!trucoOnlineMatch) return;
+    const url = `${window.location.origin}${window.location.pathname}?truco=${trucoOnlineMatch.id}`;
+    navigator.clipboard?.writeText(url);
+    setTrucoInviteCopied(true);
+    window.setTimeout(() => setTrucoInviteCopied(false), 2000);
+  }, [trucoOnlineMatch]);
+
+  const trucoDisplayState: TrucoGameState = useMemo(() => {
+    if (!trucoStudyGame) return trucoState;
+    const step =
+      trucoStudyIndex > 0
+        ? trucoStudyGame.history[trucoStudyIndex - 1]
+        : trucoStudyGame.history[0];
+    if (!step?.snapshot) return trucoState;
+    const snap = step.snapshot;
+    return {
+      handNumber: snap.handNumber,
+      playerScore: snap.playerScore,
+      opponentScore: snap.opponentScore,
+      vira: snap.vira,
+      manilhaRank: snap.manilhaRank,
+      playerHand: snap.playerHand,
+      opponentHand: snap.opponentHand,
+      handStarter: 'player',
+      roundStarter: 'player',
+      turn: snap.turn,
+      roundNumber: snap.roundNumber,
+      currentRoundCards: snap.currentRoundCards,
+      completedRounds: snap.completedRounds,
+      stake: snap.stake,
+      lastBetBy: null,
+      pendingBet: null,
+      pendingMaoDe11: null,
+      maoDe11Accepted: false,
+      isMaoDeFerro: snap.playerScore === 11 && snap.opponentScore === 11,
+      matchWinner: null,
+      resultReason: '',
+      lastHandSummary: null,
+    };
+  }, [trucoStudyGame, trucoStudyIndex, trucoState]);
+
+  const trucoRecommendation = useMemo(() => {
+    if (trucoStudyGame || trucoState.matchWinner) return null;
+    if (trucoMode !== 'learning' && !trucoShowHint) return null;
+    const perspective: TrucoSide = trucoMode === 'local' ? getActiveActor(trucoState) : trucoMySide;
+    return analyzeTrucoPosition(trucoState, perspective);
+  }, [trucoStudyGame, trucoState, trucoMode, trucoShowHint, trucoMySide]);
+
+  const trucoEvalScore = useMemo(() => {
+    if (trucoStudyGame) {
+      const s = trucoStudyIndex > 0 ? trucoStudyGame.history[trucoStudyIndex - 1] : null;
+      return s ? s.evalScore : 50;
+    }
+    return evaluateTrucoHandScore(trucoState, trucoMySide);
+  }, [trucoStudyGame, trucoStudyIndex, trucoState, trucoMySide]);
+
+  const trucoCurrentHistory = trucoStudyGame ? trucoStudyGame.history : trucoHistory;
+  const trucoLastAnalyzed = trucoStudyGame
+    ? trucoStudyIndex > 0
+      ? trucoStudyGame.history[trucoStudyIndex - 1] || null
+      : null
+    : trucoHistory[trucoHistory.length - 1] || null;
+  const trucoAccuracy = trucoStudyGame
+    ? trucoStudyGame.accuracy
+    : computeTrucoAccuracy(trucoHistory, trucoMySide);
+
+  const trucoMyName =
+    trucoMode === 'online' && trucoOnlineMatch
+      ? trucoMySide === 'player'
+        ? trucoOnlineMatch.hostName
+        : trucoOnlineMatch.guestName || 'Você'
+      : user?.displayName || 'Você';
+
+  const trucoOppName =
+    trucoMode === 'online' && trucoOnlineMatch
+      ? trucoMySide === 'player'
+        ? trucoOnlineMatch.guestName || 'Aguardando amigo...'
+        : trucoOnlineMatch.hostName
+      : `Bot (${
+          trucoDifficulty === 'beginner'
+            ? 'Iniciante'
+            : trucoDifficulty === 'intermediate'
+              ? 'Intermediário'
+              : trucoDifficulty === 'advanced'
+                ? 'Avançado'
+                : 'Mestre'
+        })`;
+
   return (
     <ErrorBoundary>
       <div className="w-full min-h-[100dvh] lg:h-[100dvh] bg-[#0e1014] flex flex-col select-none">
@@ -1155,11 +1793,25 @@ export default function App() {
         <TopBar
           user={user}
           authReady={authReady}
+          activeGame={activeGame}
           activeTab={topTab}
           notifications={notifications}
           browserNotifPermission={browserNotifPermission}
+          onSelectGame={handleSelectGame}
           onSelectTab={(tab) => {
             setTopTab(tab);
+            if (activeGame === 'truco') {
+              if (tab === 'matches') {
+                setTrucoDrawerTab('history');
+                setTrucoDrawerOpen(true);
+              } else if (tab === 'learn') {
+                setTrucoDrawerTab('lessons');
+                setTrucoDrawerOpen(true);
+              } else {
+                setTrucoDrawerOpen(false);
+              }
+              return;
+            }
             if (tab === 'matches') {
               setDrawerTab('history');
               setDrawerOpen(true);
@@ -1182,10 +1834,18 @@ export default function App() {
             signOutUser().catch(() => {});
           }}
           onEnableBrowserNotifications={handleEnableBrowserNotifications}
-          onOpenMatchFromNotif={(mId) => {
-            setActiveOnlineMatchId(mId);
-            setMode('online');
-            setStudyGame(null);
+          onOpenMatchFromNotif={(mId, gameType) => {
+            if (gameType === 'truco') {
+              handleSelectGame('truco');
+              setTrucoOnlineMatchId(mId);
+              setTrucoMode('online');
+              setTrucoStudyGame(null);
+            } else {
+              handleSelectGame('chess');
+              setActiveOnlineMatchId(mId);
+              setMode('online');
+              setStudyGame(null);
+            }
             setNotifications((cur) =>
               cur.map((n) => (n.matchId === mId ? { ...n, read: true } : n))
             );
@@ -1201,7 +1861,36 @@ export default function App() {
           </div>
         )}
 
-        {/* Main Responsive 2D Play & Coaching Workspace */}
+        {/* Mobile Quick Switcher between Xadrez & Truco */}
+        <div className="md:hidden w-full max-w-[min(96vw,540px)] mx-auto px-2.5 pt-2">
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#14171d] border border-white/10">
+            <button
+              type="button"
+              onClick={() => handleSelectGame('chess')}
+              className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                activeGame === 'chess'
+                  ? 'bg-[#c89d54] text-[#0e1014]'
+                  : 'text-[#a8a49c] hover:text-[#f3f1ec]'
+              }`}
+            >
+              Xadrez 2D
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectGame('truco')}
+              className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                activeGame === 'truco'
+                  ? 'bg-[#c89d54] text-[#0e1014]'
+                  : 'text-[#a8a49c] hover:text-[#f3f1ec]'
+              }`}
+            >
+              Truco Paulista
+            </button>
+          </div>
+        </div>
+
+        {/* Main Responsive Workspace (Xadrez OR Truco) */}
+        {activeGame === 'chess' ? (
         <main className="flex-1 w-full max-w-6xl mx-auto px-2.5 sm:px-5 pt-2 pb-20 lg:pb-4 lg:py-4 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_370px] gap-3 lg:gap-7 items-center lg:items-start lg:overflow-y-auto">
           {/* Left / Center Stage: Opponent Bar + Square 2D Board + Player Bar + Desktop Controls */}
           <section className="w-full max-w-[min(96vw,540px)] lg:max-w-[min(70vh,580px)] mx-auto flex flex-col items-center">
@@ -1315,8 +2004,164 @@ export default function App() {
             />
           </aside>
         </main>
+        ) : (
+        <main className="flex-1 w-full max-w-6xl mx-auto px-2.5 sm:px-5 pt-2 pb-20 lg:pb-4 lg:py-4 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_370px] gap-3 lg:gap-7 items-center lg:items-start lg:overflow-y-auto">
+          <section className="w-full max-w-[min(96vw,540px)] lg:max-w-[min(74vh,580px)] mx-auto flex flex-col items-center">
+            <TrucoTable2D
+              gameState={trucoDisplayState}
+              mode={trucoMode}
+              mySide={trucoMySide}
+              myName={trucoMyName}
+              opponentName={trucoOppName}
+              isAiThinking={trucoAiThinking}
+              isOnlineWaiting={trucoMode === 'online' && trucoOnlineMatch?.status === 'waiting'}
+              isStudying={Boolean(trucoStudyGame)}
+              showingHint={trucoShowHint}
+              recommendation={trucoRecommendation}
+              canUndo={
+                trucoMode !== 'online' &&
+                !trucoStudyGame &&
+                trucoUndoStack.length > 0 &&
+                !trucoAiThinking
+              }
+              soundEnabled={soundEnabled}
+              onPlayCard={(cardId, hidden) => {
+                const actorSide: TrucoSide =
+                  trucoMode === 'local' ? getActiveActor(trucoState) : trucoMySide;
+                const res = playTrucoCard(trucoState, actorSide, cardId, hidden);
+                if (!res) return;
+                setTrucoShowHint(false);
+                commitTrucoTransition({
+                  stateBefore: trucoState,
+                  nextState: res.nextState,
+                  side: actorSide,
+                  actionType: 'play_card',
+                  cardId,
+                  playHidden: hidden,
+                  actionLabel: res.actionLabel,
+                });
+              }}
+              onAskTruco={() => {
+                const actorSide: TrucoSide =
+                  trucoMode === 'local' ? getActiveActor(trucoState) : trucoMySide;
+                const res = askTrucoRaise(trucoState, actorSide);
+                if (!res) return;
+                commitTrucoTransition({
+                  stateBefore: trucoState,
+                  nextState: res.nextState,
+                  side: actorSide,
+                  actionType: 'ask_truco',
+                  actionLabel: res.actionLabel,
+                });
+              }}
+              onRespondBet={(decision) => {
+                const actorSide: TrucoSide =
+                  trucoMode === 'local' ? getActiveActor(trucoState) : trucoMySide;
+                const res = respondToTrucoBet(trucoState, actorSide, decision);
+                if (!res) return;
+                commitTrucoTransition({
+                  stateBefore: trucoState,
+                  nextState: res.nextState,
+                  side: actorSide,
+                  actionType:
+                    decision === 'accept'
+                      ? 'accept_bet'
+                      : decision === 'raise'
+                        ? 'raise_bet'
+                        : 'fold_bet',
+                  actionLabel: res.actionLabel,
+                });
+              }}
+              onRespondMao11={(decision) => {
+                const actorSide: TrucoSide =
+                  trucoMode === 'local' ? getActiveActor(trucoState) : trucoMySide;
+                const res = respondToMaoDe11(trucoState, actorSide, decision);
+                if (!res) return;
+                commitTrucoTransition({
+                  stateBefore: trucoState,
+                  nextState: res.nextState,
+                  side: actorSide,
+                  actionType: decision === 'accept' ? 'accept_11' : 'fold_11',
+                  actionLabel: res.actionLabel,
+                });
+              }}
+              onUndo={handleTrucoUndo}
+              onToggleHint={() => setTrucoShowHint((prev) => !prev)}
+              onNewGame={() => {
+                setTrucoDrawerTab('new');
+                setTrucoDrawerOpen(true);
+              }}
+              onOpenHistory={() => {
+                setTrucoDrawerTab('history');
+                setTrucoDrawerOpen(true);
+              }}
+              onOpenLessons={() => {
+                setTrucoDrawerTab('lessons');
+                setTrucoDrawerOpen(true);
+              }}
+              onToggleSound={handleToggleSound}
+              onRematch={() =>
+                handleStartTrucoLocalOrAi({
+                  mode: trucoMode === 'online' ? 'learning' : trucoMode,
+                  difficulty: trucoDifficulty,
+                })
+              }
+            />
+          </section>
 
-        {/* Slide-Over Drawer / Mobile Bottom Sheet */}
+          <aside className="w-full max-w-[min(96vw,540px)] lg:max-w-none mx-auto">
+            <TrucoCoachBar
+              mode={trucoMode}
+              activeActor={getActiveActor(trucoDisplayState)}
+              mySide={trucoMySide}
+              isGameOver={Boolean(trucoState.matchWinner)}
+              gameOverText={
+                trucoState.matchWinner === trucoMySide
+                  ? 'Vitória na queda!'
+                  : `${trucoOppName} venceu a queda`
+              }
+              isAiThinking={trucoAiThinking}
+              evalScore={trucoEvalScore}
+              lastAnalyzedStep={trucoLastAnalyzed}
+              recommendation={trucoRecommendation}
+              showingHint={trucoShowHint}
+              onToggleHint={() => setTrucoShowHint((prev) => !prev)}
+              onUndoMistake={handleTrucoUndo}
+              canUndo={
+                trucoMode !== 'online' &&
+                !trucoStudyGame &&
+                trucoUndoStack.length > 0 &&
+                !trucoAiThinking
+              }
+              isStudying={Boolean(trucoStudyGame)}
+              studyTitle={trucoStudyGame?.title || ''}
+              studyIndex={trucoStudyIndex}
+              studyTotal={trucoStudyGame?.history.length || 0}
+              onStudyStep={(idx) => setTrucoStudyIndex(idx)}
+              onExitStudy={() => {
+                setTrucoStudyGame(null);
+                setTrucoShowHint(false);
+              }}
+              onlineInviteCode={trucoOnlineMatch?.inviteCode}
+              onlineWaiting={trucoOnlineMatch?.status === 'waiting'}
+              onCopyInviteLink={handleCopyTrucoInviteLink}
+              inviteCopied={trucoInviteCopied}
+              soundEnabled={soundEnabled}
+              onToggleSound={handleToggleSound}
+              onOpenDetails={() => {
+                setTrucoDrawerTab('study');
+                setTrucoDrawerOpen(true);
+              }}
+              onOpenLessons={() => {
+                setTrucoDrawerTab('lessons');
+                setTrucoDrawerOpen(true);
+              }}
+            />
+          </aside>
+        </main>
+        )}
+
+        {/* Slide-Over Drawer / Mobile Bottom Sheet (Chess) */}
         <MatchDrawer
           open={drawerOpen}
           activeSubTab={drawerTab}
@@ -1416,6 +2261,106 @@ export default function App() {
           }}
           onCopyInviteLink={handleCopyInviteLink}
           inviteCopied={inviteCopied}
+        />
+
+        {/* Slide-Over Drawer / Mobile Bottom Sheet (Truco) */}
+        <TrucoDrawer
+          open={trucoDrawerOpen}
+          activeSubTab={trucoDrawerTab}
+          onChangeSubTab={setTrucoDrawerTab}
+          onClose={() => {
+            setTrucoDrawerOpen(false);
+            setTopTab(trucoMode === 'learning' ? 'learn' : 'play');
+          }}
+          user={user}
+          onSignIn={() => {
+            signInWithGoogle().catch((err) => {
+              showToast(err instanceof Error ? err.message : 'Falha ao entrar com Google.');
+            });
+          }}
+          onStartLocalOrAi={handleStartTrucoLocalOrAi}
+          onCreateOnlineMatch={handleCreateTrucoOnlineMatch}
+          onJoinOnlineMatch={handleJoinTrucoOnlineMatch}
+          cloudGames={trucoCloudGames}
+          onlineMatches={trucoOnlineMatches}
+          onResumeCloudGame={(g) => {
+            setTrucoOnlineMatchId(null);
+            setTrucoOnlineMatch(null);
+            setTrucoStudyGame(null);
+            setTrucoGameId(g.id);
+            setTrucoSavedInCloud(true);
+            setTrucoMode(g.mode);
+            setTrucoDifficulty(g.difficulty);
+            setTrucoState(g.gameState);
+            setTrucoHistory(g.history || []);
+            setTrucoUndoStack([]);
+            showToast('Queda de Truco restaurada da nuvem!');
+          }}
+          onStudyCloudGame={(g) => {
+            setTrucoStudyGame({
+              title:
+                g.mode === 'learning'
+                  ? 'Aprendizado'
+                  : g.mode === 'ai'
+                    ? `Vs. Bot (${g.difficulty})`
+                    : 'Local 2P',
+              history: g.history || [],
+              accuracy: g.accuracy,
+            });
+            setTrucoStudyIndex(g.history?.length || 0);
+          }}
+          onDeleteCloudGame={(id) => {
+            deleteCloudTrucoGame(id).catch(() => {});
+          }}
+          onOpenOnlineMatch={(m) => {
+            setTrucoOnlineMatchId(m.id);
+            setTrucoMode('online');
+            setTrucoStudyGame(null);
+          }}
+          currentMode={trucoMode}
+          currentHistory={trucoCurrentHistory}
+          playerAccuracy={trucoAccuracy}
+          isStudying={Boolean(trucoStudyGame)}
+          studyIndex={trucoStudyIndex}
+          onStudyJump={(idx) => {
+            if (!trucoStudyGame) {
+              setTrucoStudyGame({
+                title: 'Revisão Atual',
+                history: trucoHistory,
+                accuracy: computeTrucoAccuracy(trucoHistory, trucoMySide),
+              });
+            }
+            setTrucoStudyIndex(idx);
+          }}
+          onContinueFromStudy={() => {
+            const targetState = trucoDisplayState;
+            const slicedHistory = trucoStudyGame
+              ? trucoStudyGame.history.slice(0, trucoStudyIndex)
+              : trucoHistory;
+            setTrucoStudyGame(null);
+            setTrucoOnlineMatchId(null);
+            setTrucoOnlineMatch(null);
+            setTrucoGameId(createTrucoGameId());
+            setTrucoSavedInCloud(false);
+            setTrucoMode('learning');
+            setTrucoState(targetState);
+            setTrucoHistory(slicedHistory);
+            setTrucoUndoStack([]);
+            setTrucoShowHint(true);
+            showToast('Continuando no Modo Aprendizado.');
+          }}
+          activeOnlineMatch={trucoOnlineMatch}
+          onResignOnline={() => {
+            if (!trucoOnlineMatch || !user) return;
+            const res = trucoMySide === 'player' ? 'guest_win' : 'host_win';
+            resignTrucoOnlineMatch({
+              matchId: trucoOnlineMatch.id,
+              userId: user.uid,
+              result: res,
+            }).catch(() => {});
+          }}
+          onCopyInviteLink={handleCopyTrucoInviteLink}
+          inviteCopied={trucoInviteCopied}
         />
 
         {/* Pawn Promotion Modal */}

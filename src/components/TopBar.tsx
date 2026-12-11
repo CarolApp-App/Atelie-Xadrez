@@ -7,14 +7,16 @@ import { PWAInstallButton } from './AndroidAppModal';
 interface TopBarProps {
   user: User | null;
   authReady: boolean;
+  activeGame: 'chess' | 'truco';
   activeTab: 'play' | 'matches' | 'learn';
   notifications: TurnNotificationItem[];
   browserNotifPermission: NotificationPermission | 'unsupported';
+  onSelectGame: (game: 'chess' | 'truco') => void;
   onSelectTab: (tab: 'play' | 'matches' | 'learn') => void;
   onSignIn: () => void;
   onSignOut: () => void;
   onEnableBrowserNotifications: () => void;
-  onOpenMatchFromNotif: (matchId: string) => void;
+  onOpenMatchFromNotif: (matchId: string, gameType?: 'chess' | 'truco') => void;
   onClearNotifications: () => void;
   onOpenAndroidModal: () => void;
 }
@@ -22,9 +24,11 @@ interface TopBarProps {
 export const TopBar: React.FC<TopBarProps> = ({
   user,
   authReady,
+  activeGame,
   activeTab,
   notifications,
   browserNotifPermission,
+  onSelectGame,
   onSelectTab,
   onSignIn,
   onSignOut,
@@ -38,28 +42,49 @@ export const TopBar: React.FC<TopBarProps> = ({
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
-    <header className="shrink-0 z-30 h-13 md:h-14 px-3.5 md:px-6 flex items-center justify-between gap-4 md:gap-8 bg-[#0e1014] border-b border-white/10">
+    <header className="shrink-0 z-30 min-h-13 md:min-h-14 pt-safe px-3.5 md:px-6 flex items-center justify-between gap-4 md:gap-8 bg-[#0e1014] border-b border-white/10">
       {/* Zone 1: Brand wordmark */}
       <button
         type="button"
         onClick={() => onSelectTab('play')}
         className="font-display text-xl md:text-2xl font-semibold tracking-tight text-[#f3f1ec] whitespace-nowrap shrink-0 cursor-pointer hover:text-[#e5c482] transition-colors"
       >
-        Atelier Xadrez
+        Atelier Jogos
       </button>
 
-      {/* Zone 2: Concise navigation links (desktop; mobile uses bottom thumb bar) */}
+      {/* Zone 2: Concise navigation links (desktop; mobile uses game switcher + bottom bar) */}
       <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
         <button
           type="button"
-          onClick={() => onSelectTab('play')}
+          onClick={() => {
+            onSelectGame('chess');
+            onSelectTab('play');
+          }}
           className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
-            activeTab === 'play'
+            activeGame === 'chess' && activeTab === 'play'
               ? 'text-[#f3f1ec] border-[#c89d54]'
-              : 'text-[#9d9a92] border-transparent hover:text-[#f3f1ec]'
+              : activeGame === 'chess'
+                ? 'text-[#e5c482] border-transparent hover:text-[#f3f1ec]'
+                : 'text-[#9d9a92] border-transparent hover:text-[#f3f1ec]'
           }`}
         >
-          Jogar
+          Xadrez
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onSelectGame('truco');
+            onSelectTab('play');
+          }}
+          className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
+            activeGame === 'truco' && activeTab === 'play'
+              ? 'text-[#f3f1ec] border-[#c89d54]'
+              : activeGame === 'truco'
+                ? 'text-[#e5c482] border-transparent hover:text-[#f3f1ec]'
+                : 'text-[#9d9a92] border-transparent hover:text-[#f3f1ec]'
+          }`}
+        >
+          Truco
         </button>
         <button
           type="button"
@@ -85,7 +110,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </button>
       </nav>
 
-      {/* Zone 3: Android App Install, Notifications & User Action */}
+      {/* Zone 3: iOS/Android App Install, Notifications & User Action */}
       <div className="flex items-center gap-2 shrink-0 relative">
         <PWAInstallButton onOpenAndroidModal={onOpenAndroidModal} />
         <button
@@ -187,7 +212,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     key={n.id}
                     type="button"
                     onClick={() => {
-                      onOpenMatchFromNotif(n.matchId);
+                      onOpenMatchFromNotif(n.matchId, n.gameType);
                       setNotifOpen(false);
                     }}
                     className="w-full text-left py-2.5 px-1.5 hover:bg-white/5 rounded transition-colors cursor-pointer"
