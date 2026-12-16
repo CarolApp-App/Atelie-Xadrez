@@ -524,6 +524,199 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "GamaoGame": {
+      "title": "GamaoGame",
+      "description": "Cloud auto-saved single-player, learning, or local Backgammon (Gamão) game with turn analysis.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["ai", "learning", "local"],
+          "maxLength": 24
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["beginner", "intermediate", "advanced", "master"],
+          "maxLength": 24
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed"],
+          "maxLength": 24
+        },
+        "result": {
+          "type": "string",
+          "enum": ["ongoing", "white_win", "black_win"],
+          "maxLength": 24
+        },
+        "resultReason": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "pipWhite": {
+          "type": "number"
+        },
+        "pipBlack": {
+          "type": "number"
+        },
+        "moveCount": {
+          "type": "number"
+        },
+        "accuracy": {
+          "type": "number"
+        },
+        "gameState": {
+          "type": "object"
+        },
+        "history": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "mode",
+        "difficulty",
+        "status",
+        "result",
+        "resultReason",
+        "pipWhite",
+        "pipBlack",
+        "moveCount",
+        "accuracy",
+        "gameState",
+        "history",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GamaoOnlineMatch": {
+      "title": "GamaoOnlineMatch",
+      "description": "Real-time multiplayer Backgammon (Gamão) match synchronized between two friends.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inviteCode": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9\\-]+$"
+        },
+        "hostId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "guestId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "guestName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "participantIds": {
+          "type": "array"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "active", "completed"],
+          "maxLength": 24
+        },
+        "result": {
+          "type": "string",
+          "enum": ["ongoing", "host_win", "guest_win"],
+          "maxLength": 24
+        },
+        "resultReason": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "hostPip": {
+          "type": "number"
+        },
+        "guestPip": {
+          "type": "number"
+        },
+        "turn": {
+          "type": "string",
+          "enum": ["host", "guest"],
+          "maxLength": 16
+        },
+        "lastMoveBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "lastActionLabel": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "moveCount": {
+          "type": "number"
+        },
+        "gameState": {
+          "type": "object"
+        },
+        "history": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "inviteCode",
+        "hostId",
+        "hostName",
+        "guestId",
+        "guestName",
+        "participantIds",
+        "status",
+        "result",
+        "resultReason",
+        "hostPip",
+        "guestPip",
+        "turn",
+        "lastMoveBy",
+        "lastActionLabel",
+        "moveCount",
+        "gameState",
+        "history",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -546,6 +739,14 @@
     "/trucoOnlineMatches/{matchId}": {
       "schema": { "$ref": "#/entities/TrucoOnlineMatch" },
       "description": "Real-time multiplayer Truco matches between friends."
+    },
+    "/gamaoGames/{gameId}": {
+      "schema": { "$ref": "#/entities/GamaoGame" },
+      "description": "Auto-saved Backgammon (Gamão) games and post-game study history."
+    },
+    "/gamaoOnlineMatches/{matchId}": {
+      "schema": { "$ref": "#/entities/GamaoOnlineMatch" },
+      "description": "Real-time multiplayer Backgammon (Gamão) matches between friends."
     }
   }
 }

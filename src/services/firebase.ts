@@ -38,7 +38,14 @@ import type {
   TrucoGameState,
   TrucoOnlineMatchRecord,
 } from '../types/truco';
+import type {
+  GamaoAnalyzedTurn,
+  GamaoGameRecord,
+  GamaoGameState,
+  GamaoOnlineMatchRecord,
+} from '../types/gamao';
 import { createInitialTrucoGame } from './trucoEngine';
+import { createInitialGamaoGame, getPipCount } from './gamaoEngine';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -869,6 +876,344 @@ export function subscribeUserTrucoOnlineMatches(
     (snapshot) => {
       const list = snapshot.docs.map((d) => {
         const data = d.data() as TrucoOnlineMatchRecord & {
+          updatedAt?: { toMillis?: () => number };
+        };
+        return {
+          ...data,
+          updatedAtMs: data.updatedAt?.toMillis ? data.updatedAt.toMillis() : Date.now(),
+        };
+      });
+      list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+      onData(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+// ============================================================================
+// Gamão Cloud Save & Real-Time Online Multiplayer
+// ============================================================================
+
+function sanitizeGamaoHistory(history: GamaoAnalyzedTurn[]): GamaoAnalyzedTurn[] {
+  return history.slice(-380).map((item, idx) => ({
+    stepNumber: Number.isFinite(item.stepNumber) ? item.stepNumber : idx + 1,
+    turnNumber: Math.max(1, Math.min(400, Math.round(item.turnNumber || 1))),
+    side: item.side === 'b' ? 'b' : 'w',
+    diceLabel: clampStr(item.diceLabel || '', 12),
+    actionLabel: clampStr(item.actionLabel || '', 60),
+    evalScore: Math.max(0, Math.min(100, Math.round(item.evalScore ?? 50))),
+    classification: item.classification || 'good',
+    bestActionLabel: clampStr(item.bestActionLabel || '', 60),
+    comment: clampStr(item.comment || '', 240),
+    snapshot: item.snapshot,
+  }));
+}
+
+export function generateGamaoInviteCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = 'GAM-';
+  for (let i = 0; i < 5; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
+}
+
+export async function saveCloudGamaoGame(
+  game: GamaoGameRecord,
+  isNew: boolean
+): Promise<void> {
+  const path = `gamaoGames/${game.id}`;
+  const ref = doc(db, 'gamaoGames', game.id);
+
+  const sanitized: Record<string, unknown> = {
+    id: clampStr(game.id, BLUEPRINT_LIMITS.ID_MAX),
+    ownerId: clampStr(game.ownerId, BLUEPRINT_LIMITS.ID_MAX),
+    mode: game.mode,
+    difficulty: game.difficulty,
+    status: game.status,
+    result: game.result,
+    resultReason: clampStr(game.resultReason, BLUEPRINT_LIMITS.REASON_MAX),
+    pipWhite: Math.max(0, Math.min(500, Math.round(game.pipWhite))),
+    pipBlack: Math.max(0, Math.min(500, Math.round(game.pipBlack))),
+    moveCount: Math.max(0, Math.min(400, Math.round(game.moveCount))),
+    accuracy: Math.max(0, Math.min(100, Math.round(game.accuracy))),
+    gameState: game.gameState,
+    history: sanitizeGamaoHistory(game.history),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (isNew) {
+      sanitized.createdAt = serverTimestamp();
+      await setDoc(ref, sanitized);
+    } else {
+      await updateDoc(ref, {
+        status: sanitized.status,
+        result: sanitized.result,
+        resultReason: sanitized.resultReason,
+        pipWhite: sanitized.pipWhite,
+        pipBlack: sanitized.pipBlack,
+        moveCount: sanitized.moveCount,
+        accuracy: sanitized.accuracy,
+        gameState: sanitized.gameState,
+        history: sanitized.history,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeUserGamaoGames(
+  uid: string,
+  onData: (games: GamaoGameRecord[]) => void
+): Unsubscribe {
+  const path = 'gamaoGames';
+  const q = query(
+    collection(db, 'gamaoGames'),
+    where('ownerId', '==', uid),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: GamaoGameRecord[] = snapshot.docs.map((d) => {
+        const data = d.data() as GamaoGameRecord & { updatedAt?: { toMillis?: () => number } };
+        return {
+          ...data,
+          updatedAtMs: data.updatedAt?.toMillis ? data.updatedAt.toMillis() : Date.now(),
+        };
+      });
+      list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+      onData(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function deleteCloudGamaoGame(gameId: string): Promise<void> {
+  const path = `gamaoGames/${gameId}`;
+  try {
+    await deleteDoc(doc(db, 'gamaoGames', gameId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createGamaoOnlineMatch(params: {
+  matchId: string;
+  host: User;
+}): Promise<GamaoOnlineMatchRecord> {
+  const { matchId, host } = params;
+  const path = `gamaoOnlineMatches/${matchId}`;
+  const inviteCode = generateGamaoInviteCode();
+  const hostName = clampStr(
+    host.displayName || host.email?.split('@')[0] || 'Anfitrião',
+    BLUEPRINT_LIMITS.DISPLAY_NAME_MAX
+  );
+  const initialState = createInitialGamaoGame('w');
+  const pip = getPipCount(initialState, 'w');
+
+  const docData: Record<string, unknown> = {
+    id: clampStr(matchId, BLUEPRINT_LIMITS.ID_MAX),
+    inviteCode,
+    hostId: host.uid,
+    hostName,
+    guestId: '',
+    guestName: '',
+    participantIds: [host.uid],
+    status: 'waiting',
+    result: 'ongoing',
+    resultReason: '',
+    hostPip: pip,
+    guestPip: pip,
+    turn: 'host',
+    lastMoveBy: '',
+    lastActionLabel: '',
+    moveCount: 0,
+    gameState: initialState,
+    history: [],
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'gamaoOnlineMatches', matchId), docData);
+    return {
+      ...(docData as unknown as GamaoOnlineMatchRecord),
+      updatedAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function findAndJoinGamaoMatchByCode(
+  codeOrId: string,
+  guest: User
+): Promise<GamaoOnlineMatchRecord | null> {
+  const clean = codeOrId.trim().toUpperCase();
+  const path = 'gamaoOnlineMatches';
+  try {
+    let matchSnap = await getDoc(doc(db, 'gamaoOnlineMatches', codeOrId.trim()));
+    if (!matchSnap.exists()) {
+      const q = query(
+        collection(db, 'gamaoOnlineMatches'),
+        where('inviteCode', '==', clean),
+        limit(5)
+      );
+      const querySnap = await getDocs(q);
+      const waitingDoc =
+        querySnap.docs.find((d) => d.data().status === 'waiting') || querySnap.docs[0];
+      if (!waitingDoc) return null;
+      matchSnap = waitingDoc;
+    }
+
+    const match = matchSnap.data() as GamaoOnlineMatchRecord;
+    if (match.participantIds.includes(guest.uid)) {
+      return match;
+    }
+    if (match.status !== 'waiting' || match.guestId !== '') {
+      throw new Error('Esta sala de Gamão já está em andamento com outro jogador.');
+    }
+
+    const guestName = clampStr(
+      guest.displayName || guest.email?.split('@')[0] || 'Convidado',
+      BLUEPRINT_LIMITS.DISPLAY_NAME_MAX
+    );
+
+    const updatePayload = {
+      guestId: guest.uid,
+      guestName,
+      participantIds: [match.hostId, guest.uid],
+      status: 'active' as const,
+      updatedAt: serverTimestamp(),
+    };
+
+    await updateDoc(doc(db, 'gamaoOnlineMatches', match.id), updatePayload);
+    return {
+      ...match,
+      ...updatePayload,
+      updatedAtMs: Date.now(),
+    };
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('andamento')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function submitGamaoOnlineTurn(params: {
+  matchId: string;
+  userId: string;
+  turn: 'host' | 'guest';
+  status: 'active' | 'completed';
+  result: 'ongoing' | 'host_win' | 'guest_win';
+  resultReason: string;
+  hostPip: number;
+  guestPip: number;
+  lastActionLabel: string;
+  moveCount: number;
+  gameState: GamaoGameState;
+  history: GamaoAnalyzedTurn[];
+}): Promise<void> {
+  const path = `gamaoOnlineMatches/${params.matchId}`;
+  try {
+    await updateDoc(doc(db, 'gamaoOnlineMatches', params.matchId), {
+      turn: params.turn,
+      status: params.status,
+      result: params.result,
+      resultReason: clampStr(params.resultReason, BLUEPRINT_LIMITS.REASON_MAX),
+      hostPip: Math.max(0, Math.min(500, Math.round(params.hostPip))),
+      guestPip: Math.max(0, Math.min(500, Math.round(params.guestPip))),
+      lastMoveBy: params.userId,
+      lastActionLabel: clampStr(params.lastActionLabel, BLUEPRINT_LIMITS.REASON_MAX),
+      moveCount: Math.max(0, Math.min(400, Math.round(params.moveCount))),
+      gameState: params.gameState,
+      history: sanitizeGamaoHistory(params.history),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function resignGamaoOnlineMatch(params: {
+  matchId: string;
+  userId: string;
+  result: 'host_win' | 'guest_win';
+}): Promise<void> {
+  const path = `gamaoOnlineMatches/${params.matchId}`;
+  try {
+    await updateDoc(doc(db, 'gamaoOnlineMatches', params.matchId), {
+      status: 'completed',
+      result: params.result,
+      resultReason: 'Desistência',
+      lastMoveBy: params.userId,
+      lastActionLabel: 'Desistiu da partida',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function cancelWaitingGamaoMatch(matchId: string): Promise<void> {
+  const path = `gamaoOnlineMatches/${matchId}`;
+  try {
+    await deleteDoc(doc(db, 'gamaoOnlineMatches', matchId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeGamaoOnlineMatch(
+  matchId: string,
+  onData: (match: GamaoOnlineMatchRecord | null) => void
+): Unsubscribe {
+  const path = `gamaoOnlineMatches/${matchId}`;
+  return onSnapshot(
+    doc(db, 'gamaoOnlineMatches', matchId),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snap.data() as GamaoOnlineMatchRecord & {
+        updatedAt?: { toMillis?: () => number };
+      };
+      onData({
+        ...data,
+        updatedAtMs: data.updatedAt?.toMillis ? data.updatedAt.toMillis() : Date.now(),
+      });
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+  );
+}
+
+export function subscribeUserGamaoOnlineMatches(
+  uid: string,
+  onData: (matches: GamaoOnlineMatchRecord[]) => void
+): Unsubscribe {
+  const path = 'gamaoOnlineMatches';
+  const q = query(
+    collection(db, 'gamaoOnlineMatches'),
+    where('participantIds', 'array-contains', uid),
+    limit(30)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => {
+        const data = d.data() as GamaoOnlineMatchRecord & {
           updatedAt?: { toMillis?: () => number };
         };
         return {

@@ -7,16 +7,16 @@ import { PWAInstallButton } from './AndroidAppModal';
 interface TopBarProps {
   user: User | null;
   authReady: boolean;
-  activeGame: 'chess' | 'truco';
+  activeGame: 'home' | 'chess' | 'truco' | 'gamao';
   activeTab: 'play' | 'matches' | 'learn';
   notifications: TurnNotificationItem[];
   browserNotifPermission: NotificationPermission | 'unsupported';
-  onSelectGame: (game: 'chess' | 'truco') => void;
+  onSelectGame: (game: 'home' | 'chess' | 'truco' | 'gamao') => void;
   onSelectTab: (tab: 'play' | 'matches' | 'learn') => void;
   onSignIn: () => void;
   onSignOut: () => void;
   onEnableBrowserNotifications: () => void;
-  onOpenMatchFromNotif: (matchId: string, gameType?: 'chess' | 'truco') => void;
+  onOpenMatchFromNotif: (matchId: string, gameType?: 'chess' | 'truco' | 'gamao') => void;
   onClearNotifications: () => void;
   onOpenAndroidModal: () => void;
 }
@@ -46,14 +46,31 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Zone 1: Brand wordmark */}
       <button
         type="button"
-        onClick={() => onSelectTab('play')}
+        onClick={() => {
+          onSelectGame('home');
+          onSelectTab('play');
+        }}
         className="font-display text-xl md:text-2xl font-semibold tracking-tight text-[#f3f1ec] whitespace-nowrap shrink-0 cursor-pointer hover:text-[#e5c482] transition-colors"
       >
         Atelier Jogos
       </button>
 
-      {/* Zone 2: Concise navigation links (desktop; mobile uses game switcher + bottom bar) */}
-      <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
+      {/* Zone 2: Concise navigation links (<= 5 single-line items) */}
+      <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
+        <button
+          type="button"
+          onClick={() => {
+            onSelectGame('home');
+            onSelectTab('play');
+          }}
+          className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
+            activeGame === 'home' && activeTab === 'play'
+              ? 'text-[#f3f1ec] border-[#c89d54]'
+              : 'text-[#9d9a92] border-transparent hover:text-[#f3f1ec]'
+          }`}
+        >
+          Início
+        </button>
         <button
           type="button"
           onClick={() => {
@@ -88,6 +105,22 @@ export const TopBar: React.FC<TopBarProps> = ({
         </button>
         <button
           type="button"
+          onClick={() => {
+            onSelectGame('gamao');
+            onSelectTab('play');
+          }}
+          className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
+            activeGame === 'gamao' && activeTab === 'play'
+              ? 'text-[#f3f1ec] border-[#c89d54]'
+              : activeGame === 'gamao'
+                ? 'text-[#e5c482] border-transparent hover:text-[#f3f1ec]'
+                : 'text-[#9d9a92] border-transparent hover:text-[#f3f1ec]'
+          }`}
+        >
+          Gamão
+        </button>
+        <button
+          type="button"
           onClick={() => onSelectTab('matches')}
           className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
             activeTab === 'matches'
@@ -96,17 +129,6 @@ export const TopBar: React.FC<TopBarProps> = ({
           }`}
         >
           Partidas
-        </button>
-        <button
-          type="button"
-          onClick={() => onSelectTab('learn')}
-          className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
-            activeTab === 'learn'
-              ? 'text-[#f3f1ec] border-[#c89d54]'
-              : 'text-[#9d9a92] border-transparent hover:text-[#f3f1ec]'
-          }`}
-        >
-          Aprender
         </button>
       </nav>
 

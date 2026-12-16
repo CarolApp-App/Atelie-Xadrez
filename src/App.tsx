@@ -10,10 +10,14 @@ import { PlayerBar } from './components/PlayerBar';
 import { PromotionModal } from './components/PromotionModal';
 import { TopBar } from './components/TopBar';
 import { AndroidAppModal } from './components/AndroidAppModal';
+import { HomeHub } from './components/HomeHub';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { TrucoCoachBar } from './components/TrucoCoachBar';
 import { TrucoDrawer } from './components/TrucoDrawer';
 import { TrucoTable2D } from './components/TrucoTable2D';
+import { GamaoBoard2D } from './components/GamaoBoard2D';
+import { GamaoCoachBar } from './components/GamaoCoachBar';
+import { GamaoDrawer } from './components/GamaoDrawer';
 import { chessAudio } from './services/audio';
 import {
   computeAccuracyFromMoves,
@@ -22,24 +26,34 @@ import {
 import { chessWorkerClient } from './services/chessWorkerClient';
 import {
   auth,
+  cancelWaitingGamaoMatch,
   cancelWaitingMatch,
   cancelWaitingTrucoMatch,
+  createGamaoOnlineMatch,
   createOnlineMatch,
   createTrucoOnlineMatch,
+  deleteCloudGamaoGame,
   deleteCloudGame,
   deleteCloudTrucoGame,
   ensureUserProfile,
+  findAndJoinGamaoMatchByCode,
   findAndJoinMatchByCode,
   findAndJoinTrucoMatchByCode,
+  resignGamaoOnlineMatch,
   resignTrucoOnlineMatch,
+  saveCloudGamaoGame,
   saveCloudGame,
   saveCloudTrucoGame,
   signInWithGoogle,
   signOutUser,
+  submitGamaoOnlineTurn,
   submitOnlineMove,
   submitTrucoOnlineAction,
+  subscribeGamaoOnlineMatch,
   subscribeOnlineMatch,
   subscribeTrucoOnlineMatch,
+  subscribeUserGamaoGames,
+  subscribeUserGamaoOnlineMatches,
   subscribeUserGames,
   subscribeUserOnlineMatches,
   subscribeUserTrucoGames,
@@ -61,6 +75,21 @@ import {
   respondToMaoDe11,
   respondToTrucoBet,
 } from './services/trucoEngine';
+import {
+  analyzeGamaoPosition,
+  applySingleSubMove,
+  computeGamaoAccuracy,
+  createInitialGamaoGame,
+  evaluateGamaoBoard,
+  evaluateGamaoTurn,
+  formatGamaoSequence,
+  getLegalSubMoves,
+  getPipCount,
+  otherGamaoColor,
+  pickGamaoAiTurn,
+  rollGamaoDice,
+  startGamaoTurnRoll,
+} from './services/gamaoEngine';
 import type {
   AnalyzedMove,
   BoardTheme,
@@ -81,14 +110,28 @@ import type {
   TrucoOnlineMatchRecord,
   TrucoSide,
 } from './types/truco';
+import type {
+  GamaoAnalyzedTurn,
+  GamaoColor,
+  GamaoGameRecord,
+  GamaoGameState,
+  GamaoMode,
+  GamaoMove,
+  GamaoOnlineMatchRecord,
+} from './types/gamao';
 
 const INITIAL_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const LOCAL_AUTOSAVE_KEY = 'atelier_xadrez_autosave_v1';
 const TRUCO_AUTOSAVE_KEY = 'atelier_truco_autosave_v1';
+const GAMAO_AUTOSAVE_KEY = 'atelier_gamao_autosave_v1';
 const ACTIVE_GAME_STORAGE_KEY = 'atelier_active_game_v1';
 
 function createTrucoGameId(): string {
   return `truco_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function createGamaoGameId(): string {
+  return `gamao_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
 const PIECE_WEIGHTS: Record<PieceType, number> = {
@@ -200,13 +243,13 @@ export default function App() {
   const [onlineMatches, setOnlineMatches] = useState<OnlineMatchRecord[]>([]);
 
   // UI & Visual Settings
-  const [activeGame, setActiveGame] = useState<'chess' | 'truco'>(() => {
-    if (typeof window === 'undefined') return 'chess';
+  const [activeGame, setActiveGame] = useState<'home' | 'chess' | 'truco' | 'gamao'>(() => {
+    if (typeof window === 'undefined') return 'home';
     const params = new URLSearchParams(window.location.search);
+    if (params.get('gamao')) return 'gamao';
     if (params.get('truco')) return 'truco';
     if (params.get('match')) return 'chess';
-    const saved = localStorage.getItem(ACTIVE_GAME_STORAGE_KEY);
-    return saved === 'truco' ? 'truco' : 'chess';
+    return 'home';
   });
   const [theme, setTheme] = useState<BoardTheme>('walnut');
   const [boardOrientation, setBoardOrientation] = useState<PieceColor>('w');
@@ -241,6 +284,37 @@ export default function App() {
     accuracy: number;
   } | null>(null);
   const [trucoStudyIndex, setTrucoStudyIndex] = useState(0);
+
+  // Gamão State
+  const [gamaoGameId, setGamaoGameId] = useState<string>(() => createGamaoGameId());
+  const [gamaoSavedInCloud, setGamaoSavedInCloud] = useState(false);
+  const [gamaoMode, setGamaoMode] = useState<GamaoMode>('learning');
+  const [gamaoDifficulty, setGamaoDifficulty] = useState<DifficultyLevel>('intermediate');
+  const [gamaoState, setGamaoState] = useState<GamaoGameState>(() => createInitialGamaoGame('w'));
+  const [gamaoHistory, setGamaoHistory] = useState<GamaoAnalyzedTurn[]>([]);
+  const [gamaoTurnBaseBoard, setGamaoTurnBaseBoard] = useState<Pick<
+    GamaoGameState,
+    'points' | 'bar' | 'off'
+  > | null>(null);
+  const [gamaoSubUndoStack, setGamaoSubUndoStack] = useState<GamaoGameState[]>([]);
+  const [gamaoUndoStack, setGamaoUndoStack] = useState<
+    Array<{ state: GamaoGameState; historyLen: number }>
+  >([]);
+  const [gamaoShowHint, setGamaoShowHint] = useState(false);
+  const [gamaoAiThinking, setGamaoAiThinking] = useState(false);
+  const [gamaoCloudGames, setGamaoCloudGames] = useState<GamaoGameRecord[]>([]);
+  const [gamaoOnlineMatches, setGamaoOnlineMatches] = useState<GamaoOnlineMatchRecord[]>([]);
+  const [gamaoOnlineMatchId, setGamaoOnlineMatchId] = useState<string | null>(null);
+  const [gamaoOnlineMatch, setGamaoOnlineMatch] = useState<GamaoOnlineMatchRecord | null>(null);
+  const [gamaoInviteCopied, setGamaoInviteCopied] = useState(false);
+  const [gamaoDrawerOpen, setGamaoDrawerOpen] = useState(false);
+  const [gamaoDrawerTab, setGamaoDrawerTab] = useState<'new' | 'lessons' | 'history' | 'study'>('new');
+  const [gamaoStudyGame, setGamaoStudyGame] = useState<{
+    title: string;
+    history: GamaoAnalyzedTurn[];
+    accuracy: number;
+  } | null>(null);
+  const [gamaoStudyIndex, setGamaoStudyIndex] = useState(0);
 
   // Active Game State
   const [gameId, setGameId] = useState<string>(() => createGameId());
@@ -299,6 +373,9 @@ export default function App() {
   const prevTrucoTurnMapRef = useRef<Map<string, { turn: 'host' | 'guest'; moveCount: number; status: string }>>(
     new Map()
   );
+  const prevGamaoTurnMapRef = useRef<Map<string, { turn: 'host' | 'guest'; moveCount: number; status: string }>>(
+    new Map()
+  );
   const whiteTimeLeftRef = useRef(whiteTimeLeft);
   const blackTimeLeftRef = useRef(blackTimeLeft);
   whiteTimeLeftRef.current = whiteTimeLeft;
@@ -308,8 +385,9 @@ export default function App() {
   analyzedMovesRef.current = analyzedMoves;
   const chessMyTurnRef = useRef(false);
   const trucoMyTurnRef = useRef(false);
+  const gamaoMyTurnRef = useRef(false);
 
-  const handleSelectGame = useCallback((game: 'chess' | 'truco') => {
+  const handleSelectGame = useCallback((game: 'home' | 'chess' | 'truco' | 'gamao') => {
     setActiveGame(game);
     try {
       localStorage.setItem(ACTIVE_GAME_STORAGE_KEY, game);
@@ -328,7 +406,7 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [toastMsg]);
 
-  // Restore unfinished local Chess and Truco games on initial mount
+  // Restore unfinished local Chess, Truco, and Gamão games on initial mount
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (!params.get('match')) {
@@ -376,6 +454,30 @@ export default function App() {
         // Ignore corrupted local Truco autosave
       }
     }
+
+    if (!params.get('gamao')) {
+      try {
+        const rawGamao = localStorage.getItem(GAMAO_AUTOSAVE_KEY);
+        if (rawGamao) {
+          const savedGamao = JSON.parse(rawGamao) as GamaoGameRecord;
+          if (savedGamao && savedGamao.gameState && savedGamao.status === 'active') {
+            setGamaoGameId(savedGamao.id || createGamaoGameId());
+            setGamaoMode(savedGamao.mode || 'learning');
+            setGamaoDifficulty(savedGamao.difficulty || 'intermediate');
+            // Ensure restored gameState never starts mid-turn stuck without dice base
+            setGamaoState({
+              ...savedGamao.gameState,
+              dice: null,
+              remainingDice: [],
+              turnMoves: [],
+            });
+            setGamaoHistory(Array.isArray(savedGamao.history) ? savedGamao.history : []);
+          }
+        }
+      } catch {
+        // Ignore corrupted local Gamão autosave
+      }
+    }
   }, []);
 
   // Firebase Auth Listener
@@ -399,18 +501,20 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Subscribe to user's Cloud Games & Online Matches (Chess + Truco)
+  // Subscribe to user's Cloud Games & Online Matches (Chess + Truco + Gamão)
   useEffect(() => {
     if (!user) {
       setCloudGames([]);
       setOnlineMatches([]);
       setTrucoCloudGames([]);
       setTrucoOnlineMatches([]);
+      setGamaoCloudGames([]);
+      setGamaoOnlineMatches([]);
       return;
     }
 
     const updateDocTitle = () => {
-      const anyTurn = chessMyTurnRef.current || trucoMyTurnRef.current;
+      const anyTurn = chessMyTurnRef.current || trucoMyTurnRef.current || gamaoMyTurnRef.current;
       document.title = anyTurn ? '(Sua vez!) Atelier Jogos' : 'Atelier Jogos';
     };
 
@@ -521,23 +625,97 @@ export default function App() {
       updateDocTitle();
     });
 
+    const unsubGamaoGames = subscribeUserGamaoGames(user.uid, (games) => {
+      setGamaoCloudGames(games);
+    });
+
+    const unsubGamaoOnline = subscribeUserGamaoOnlineMatches(user.uid, (matches) => {
+      setGamaoOnlineMatches(matches);
+
+      let anyMyGamaoTurn = false;
+      matches.forEach((m) => {
+        const myRole: 'host' | 'guest' | null =
+          m.hostId === user.uid ? 'host' : m.guestId === user.uid ? 'guest' : null;
+        if (m.status === 'active' && myRole && m.turn === myRole) {
+          anyMyGamaoTurn = true;
+        }
+
+        const prev = prevGamaoTurnMapRef.current.get(m.id);
+        if (prev && (prev.moveCount !== m.moveCount || prev.status !== m.status)) {
+          if (prev.status === 'waiting' && m.status === 'active') {
+            const title = 'Amigo entrou no Gamão!';
+            const msg = `${m.guestName || 'Seu amigo'} entrou na sala ${m.inviteCode}.`;
+            setNotifications((cur) => [
+              { id: `${m.id}_${Date.now()}`, matchId: m.id, gameType: 'gamao', title, message: msg, timestamp: Date.now(), read: false },
+              ...cur.slice(0, 19),
+            ]);
+            showToast(title);
+            chessAudio.playTurnNotification();
+          } else if (m.status === 'active' && myRole) {
+            if (m.turn === myRole && m.lastMoveBy !== user.uid) {
+              const opponentName = myRole === 'host' ? m.guestName : m.hostName;
+              const title = 'Sua vez no Gamão!';
+              const msg = `${opponentName}: ${m.lastActionLabel || 'jogou'} (${m.inviteCode}).`;
+              setNotifications((cur) => [
+                { id: `${m.id}_${Date.now()}`, matchId: m.id, gameType: 'gamao', title, message: msg, timestamp: Date.now(), read: false },
+                ...cur.slice(0, 19),
+              ]);
+              showToast(`${title} ${m.lastActionLabel}`);
+              chessAudio.playTurnNotification();
+              if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
+                new Notification(title, { body: msg });
+              }
+            }
+          }
+        }
+        prevGamaoTurnMapRef.current.set(m.id, {
+          turn: m.turn,
+          moveCount: m.moveCount,
+          status: m.status,
+        });
+      });
+
+      gamaoMyTurnRef.current = anyMyGamaoTurn;
+      updateDocTitle();
+    });
+
     return () => {
       unsubGames();
       unsubOnline();
       unsubTrucoGames();
       unsubTrucoOnline();
+      unsubGamaoGames();
+      unsubGamaoOnline();
     };
   }, [user, showToast]);
 
-  // Handle ?match=<id> and ?truco=<id> URL invite links
+  // Handle ?match=<id>, ?truco=<id>, and ?gamao=<id> URL invite links
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const matchParam = params.get('match');
     const trucoParam = params.get('truco');
-    if ((!matchParam && !trucoParam) || !authReady) return;
+    const gamaoParam = params.get('gamao');
+    if ((!matchParam && !trucoParam && !gamaoParam) || !authReady) return;
 
     if (!user) {
       showToast('Entre com Google para acessar a sala de partida online.');
+      return;
+    }
+
+    if (gamaoParam) {
+      handleSelectGame('gamao');
+      findAndJoinGamaoMatchByCode(gamaoParam, user)
+        .then((joined) => {
+          if (joined) {
+            setGamaoOnlineMatchId(joined.id);
+            setGamaoMode('online');
+            setGamaoStudyGame(null);
+            showToast('Conectado à mesa de Gamão online!');
+          }
+        })
+        .catch((err) => {
+          showToast(err instanceof Error ? err.message : 'Não foi possível entrar na sala de Gamão.');
+        });
       return;
     }
 
@@ -1786,6 +1964,523 @@ export default function App() {
                 : 'Mestre'
         })`;
 
+  // ============================================================================
+  // Gamão Real-Time Online Subscription, Persistence, AI & Handlers
+  // ============================================================================
+
+  useEffect(() => {
+    if (!gamaoOnlineMatchId) {
+      setGamaoOnlineMatch(null);
+      return;
+    }
+    const unsub = subscribeGamaoOnlineMatch(gamaoOnlineMatchId, (match) => {
+      if (!match) {
+        setGamaoOnlineMatch(null);
+        setGamaoOnlineMatchId(null);
+        showToast('A sala de Gamão foi encerrada.');
+        return;
+      }
+      setGamaoOnlineMatch(match);
+      if (match.gameState) {
+        setGamaoState(match.gameState);
+      }
+      setGamaoHistory(match.history || []);
+      setGamaoTurnBaseBoard(null);
+      setGamaoSubUndoStack([]);
+    });
+    return () => unsub();
+  }, [gamaoOnlineMatchId, showToast]);
+
+  const gamaoMyColor: GamaoColor = useMemo(() => {
+    if (gamaoMode === 'online' && gamaoOnlineMatch && user) {
+      return gamaoOnlineMatch.guestId === user.uid ? 'b' : 'w';
+    }
+    return 'w';
+  }, [gamaoMode, gamaoOnlineMatch, user]);
+
+  const persistSinglePlayerGamao = useCallback(
+    async (params: {
+      id: string;
+      modeVal: 'ai' | 'learning' | 'local';
+      nextState: GamaoGameState;
+      nextHistory: GamaoAnalyzedTurn[];
+      isNewDoc: boolean;
+    }) => {
+      const accuracy = computeGamaoAccuracy(params.nextHistory, 'w');
+      const status: 'active' | 'completed' = params.nextState.winner ? 'completed' : 'active';
+      const result: 'ongoing' | 'white_win' | 'black_win' =
+        params.nextState.winner === 'w'
+          ? 'white_win'
+          : params.nextState.winner === 'b'
+            ? 'black_win'
+            : 'ongoing';
+
+      const cleanState: GamaoGameState = {
+        ...params.nextState,
+        dice: null,
+        remainingDice: [],
+        turnMoves: [],
+      };
+
+      const record: GamaoGameRecord = {
+        id: params.id,
+        ownerId: user?.uid || 'local_guest',
+        mode: params.modeVal,
+        difficulty: gamaoDifficulty,
+        status,
+        result,
+        resultReason: params.nextState.resultReason,
+        pipWhite: getPipCount(cleanState, 'w'),
+        pipBlack: getPipCount(cleanState, 'b'),
+        moveCount: params.nextHistory.length,
+        accuracy,
+        gameState: cleanState,
+        history: params.nextHistory,
+      };
+
+      try {
+        localStorage.setItem(GAMAO_AUTOSAVE_KEY, JSON.stringify(record));
+      } catch {
+        // Ignore quota limits
+      }
+
+      if (user) {
+        try {
+          await saveCloudGamaoGame(record, params.isNewDoc);
+          setGamaoSavedInCloud(true);
+        } catch (err) {
+          console.error(err);
+        }
+      }
+    },
+    [user, gamaoDifficulty]
+  );
+
+  const finalizeGamaoTurn = useCallback(
+    (params: {
+      boardBeforeTurn: Pick<GamaoGameState, 'points' | 'bar' | 'off'>;
+      dice: [number, number];
+      completedState: GamaoGameState;
+      side: GamaoColor;
+      movesPlayed: GamaoMove[];
+      turnNumber: number;
+    }) => {
+      const { boardBeforeTurn, dice, completedState, side, movesPlayed, turnNumber } = params;
+
+      if (completedState.winner) {
+        chessAudio.playGameEnd(completedState.winner === gamaoMyColor);
+      }
+
+      const analyzed = evaluateGamaoTurn({
+        boardBeforeTurn,
+        dice,
+        stateAfterTurn: completedState,
+        side,
+        movesPlayed,
+        turnNumber,
+      });
+
+      const step: GamaoAnalyzedTurn = {
+        ...analyzed,
+        stepNumber: gamaoHistory.length + 1,
+      };
+      const updatedHistory = [...gamaoHistory, step];
+
+      const nextTurnState: GamaoGameState = {
+        ...completedState,
+        turn: completedState.winner ? completedState.turn : otherGamaoColor(side),
+        dice: null,
+        remainingDice: [],
+        turnMoves: [],
+        turnNumber: completedState.winner ? turnNumber : turnNumber + 1,
+      };
+
+      if (gamaoMode !== 'online') {
+        const preTurnSnapshot: GamaoGameState = {
+          points: [...boardBeforeTurn.points],
+          bar: { w: boardBeforeTurn.bar.w, b: boardBeforeTurn.bar.b },
+          off: { w: boardBeforeTurn.off.w, b: boardBeforeTurn.off.b },
+          turn: side,
+          dice: null,
+          remainingDice: [],
+          turnMoves: [],
+          turnNumber,
+          winner: null,
+          winMultiplier: 1,
+          resultReason: '',
+        };
+        setGamaoUndoStack((prev) => [
+          ...prev.slice(-24),
+          { state: preTurnSnapshot, historyLen: gamaoHistory.length },
+        ]);
+      }
+
+      setGamaoTurnBaseBoard(null);
+      setGamaoSubUndoStack([]);
+      setGamaoState(nextTurnState);
+      setGamaoHistory(updatedHistory);
+      setGamaoShowHint(false);
+
+      if (gamaoMode === 'online' && gamaoOnlineMatch && user) {
+        const turnRole: 'host' | 'guest' = nextTurnState.turn === 'b' ? 'guest' : 'host';
+        const status: 'active' | 'completed' = nextTurnState.winner ? 'completed' : 'active';
+        const result: 'ongoing' | 'host_win' | 'guest_win' =
+          nextTurnState.winner === 'w'
+            ? 'host_win'
+            : nextTurnState.winner === 'b'
+              ? 'guest_win'
+              : 'ongoing';
+
+        submitGamaoOnlineTurn({
+          matchId: gamaoOnlineMatch.id,
+          userId: user.uid,
+          turn: turnRole,
+          status,
+          result,
+          resultReason: nextTurnState.resultReason,
+          hostPip: getPipCount(nextTurnState, 'w'),
+          guestPip: getPipCount(nextTurnState, 'b'),
+          lastActionLabel: `(${dice[0]}-${dice[1]}) ${formatGamaoSequence(movesPlayed)}`,
+          moveCount: updatedHistory.length,
+          gameState: nextTurnState,
+          history: updatedHistory,
+        }).catch((err) => {
+          showToast(err instanceof Error ? err.message : 'Erro ao sincronizar turno do Gamão.');
+        });
+        return;
+      }
+
+      if (gamaoMode !== 'online') {
+        persistSinglePlayerGamao({
+          id: gamaoGameId,
+          modeVal: gamaoMode,
+          nextState: nextTurnState,
+          nextHistory: updatedHistory,
+          isNewDoc: !gamaoSavedInCloud,
+        }).catch(() => {});
+      }
+    },
+    [
+      gamaoHistory,
+      gamaoMode,
+      gamaoMyColor,
+      gamaoOnlineMatch,
+      user,
+      gamaoGameId,
+      gamaoSavedInCloud,
+      persistSinglePlayerGamao,
+      showToast,
+    ]
+  );
+
+  // Gamão AI Turn Effect (rolls dice, displays briefly, and plays chosen sequence)
+  useEffect(() => {
+    if (activeGame !== 'gamao' || gamaoStudyGame || gamaoState.winner) return;
+    if (gamaoMode !== 'ai' && gamaoMode !== 'learning') return;
+    if (gamaoState.turn !== 'b') return;
+
+    setGamaoAiThinking(true);
+    const timer = window.setTimeout(() => {
+      const boardBefore = {
+        points: [...gamaoState.points],
+        bar: { w: gamaoState.bar.w, b: gamaoState.bar.b },
+        off: { w: gamaoState.off.w, b: gamaoState.off.b },
+      };
+      const dice = rollGamaoDice();
+      chessAudio.playDiceRoll();
+      const rolledState = startGamaoTurnRoll({ ...gamaoState, dice });
+      const aiMoves = pickGamaoAiTurn(boardBefore, 'b', dice, gamaoDifficulty);
+
+      let cur = rolledState;
+      for (const mv of aiMoves) {
+        const applied = applySingleSubMove(cur, mv);
+        if (applied) cur = applied;
+      }
+
+      setGamaoAiThinking(false);
+      if (aiMoves.some((m) => m.isHit)) {
+        chessAudio.playCheckerMove(true);
+      } else if (aiMoves.length > 0) {
+        chessAudio.playCheckerMove(false);
+      }
+
+      finalizeGamaoTurn({
+        boardBeforeTurn: boardBefore,
+        dice,
+        completedState: cur,
+        side: 'b',
+        movesPlayed: aiMoves,
+        turnNumber: gamaoState.turnNumber,
+      });
+    }, 680);
+
+    return () => {
+      window.clearTimeout(timer);
+      setGamaoAiThinking(false);
+    };
+  }, [
+    activeGame,
+    gamaoStudyGame,
+    gamaoState,
+    gamaoMode,
+    gamaoDifficulty,
+    finalizeGamaoTurn,
+  ]);
+
+  const handleGamaoRollDice = useCallback(() => {
+    if (gamaoStudyGame || gamaoState.winner || gamaoState.dice || gamaoAiThinking) return;
+    if (gamaoMode === 'online' && gamaoState.turn !== gamaoMyColor) return;
+    if ((gamaoMode === 'ai' || gamaoMode === 'learning') && gamaoState.turn !== 'w') return;
+
+    chessAudio.playDiceRoll();
+    setGamaoTurnBaseBoard({
+      points: [...gamaoState.points],
+      bar: { w: gamaoState.bar.w, b: gamaoState.bar.b },
+      off: { w: gamaoState.off.w, b: gamaoState.off.b },
+    });
+    setGamaoSubUndoStack([]);
+    setGamaoState(startGamaoTurnRoll(gamaoState));
+  }, [gamaoStudyGame, gamaoState, gamaoAiThinking, gamaoMode, gamaoMyColor]);
+
+  const handleGamaoSubMove = useCallback(
+    (move: GamaoMove) => {
+      if (gamaoStudyGame || gamaoState.winner || !gamaoState.dice) return;
+
+      chessAudio.playCheckerMove(Boolean(move.isHit));
+      const baseBoard = gamaoTurnBaseBoard || {
+        points: [...gamaoState.points],
+        bar: { w: gamaoState.bar.w, b: gamaoState.bar.b },
+        off: { w: gamaoState.off.w, b: gamaoState.off.b },
+      };
+
+      const next = applySingleSubMove(gamaoState, move);
+      if (!next) return;
+
+      const nextLegal = getLegalSubMoves(next);
+      const turnFinished =
+        Boolean(next.winner) || next.remainingDice.length === 0 || nextLegal.length === 0;
+
+      if (!turnFinished) {
+        setGamaoSubUndoStack((prev) => [...prev, gamaoState]);
+        setGamaoState(next);
+        return;
+      }
+
+      finalizeGamaoTurn({
+        boardBeforeTurn: baseBoard,
+        dice: gamaoState.dice,
+        completedState: next,
+        side: gamaoState.turn,
+        movesPlayed: next.turnMoves,
+        turnNumber: gamaoState.turnNumber,
+      });
+    },
+    [gamaoStudyGame, gamaoState, gamaoTurnBaseBoard, finalizeGamaoTurn]
+  );
+
+  const handleGamaoUndoSubMove = useCallback(() => {
+    if (gamaoSubUndoStack.length === 0 || gamaoStudyGame) return;
+    const prev = gamaoSubUndoStack[gamaoSubUndoStack.length - 1];
+    setGamaoSubUndoStack((s) => s.slice(0, -1));
+    setGamaoState(prev);
+  }, [gamaoSubUndoStack, gamaoStudyGame]);
+
+  const handleGamaoPassBlockedTurn = useCallback(() => {
+    if (gamaoStudyGame || !gamaoState.dice || gamaoState.winner) return;
+    const baseBoard = gamaoTurnBaseBoard || {
+      points: [...gamaoState.points],
+      bar: { w: gamaoState.bar.w, b: gamaoState.bar.b },
+      off: { w: gamaoState.off.w, b: gamaoState.off.b },
+    };
+    finalizeGamaoTurn({
+      boardBeforeTurn: baseBoard,
+      dice: gamaoState.dice,
+      completedState: gamaoState,
+      side: gamaoState.turn,
+      movesPlayed: gamaoState.turnMoves,
+      turnNumber: gamaoState.turnNumber,
+    });
+  }, [gamaoStudyGame, gamaoState, gamaoTurnBaseBoard, finalizeGamaoTurn]);
+
+  const handleGamaoUndoTurn = useCallback(() => {
+    if (gamaoMode === 'online' || gamaoStudyGame || gamaoUndoStack.length === 0 || gamaoAiThinking) {
+      return;
+    }
+
+    let targetIdx = gamaoUndoStack.length - 1;
+    if (
+      (gamaoMode === 'ai' || gamaoMode === 'learning') &&
+      targetIdx > 0 &&
+      gamaoUndoStack[targetIdx].state.turn === 'b'
+    ) {
+      targetIdx -= 1;
+    }
+
+    const entry = gamaoUndoStack[targetIdx];
+    const nextStack = gamaoUndoStack.slice(0, targetIdx);
+    const nextHistory = gamaoHistory.slice(0, entry.historyLen);
+
+    setGamaoUndoStack(nextStack);
+    setGamaoSubUndoStack([]);
+    setGamaoTurnBaseBoard(null);
+    setGamaoState(entry.state);
+    setGamaoHistory(nextHistory);
+
+    persistSinglePlayerGamao({
+      id: gamaoGameId,
+      modeVal: gamaoMode,
+      nextState: entry.state,
+      nextHistory,
+      isNewDoc: !gamaoSavedInCloud,
+    }).catch(() => {});
+  }, [
+    gamaoMode,
+    gamaoStudyGame,
+    gamaoUndoStack,
+    gamaoAiThinking,
+    gamaoHistory,
+    gamaoGameId,
+    gamaoSavedInCloud,
+    persistSinglePlayerGamao,
+  ]);
+
+  const handleStartGamaoLocalOrAi = useCallback(
+    (params: { mode: 'ai' | 'learning' | 'local'; difficulty: DifficultyLevel }) => {
+      if (gamaoOnlineMatch && gamaoOnlineMatch.status === 'waiting') {
+        cancelWaitingGamaoMatch(gamaoOnlineMatch.id).catch(() => {});
+      }
+      setGamaoOnlineMatchId(null);
+      setGamaoOnlineMatch(null);
+      setGamaoStudyGame(null);
+      setGamaoStudyIndex(0);
+      setGamaoGameId(createGamaoGameId());
+      setGamaoSavedInCloud(false);
+      setGamaoMode(params.mode);
+      setGamaoDifficulty(params.difficulty);
+      setGamaoState(createInitialGamaoGame('w'));
+      setGamaoHistory([]);
+      setGamaoUndoStack([]);
+      setGamaoSubUndoStack([]);
+      setGamaoTurnBaseBoard(null);
+      setGamaoShowHint(params.mode === 'learning');
+      setTopTab(params.mode === 'learning' ? 'learn' : 'play');
+    },
+    [gamaoOnlineMatch]
+  );
+
+  const handleCreateGamaoOnlineMatch = useCallback(async () => {
+    if (!user) return;
+    const matchId = `gamao_m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const created = await createGamaoOnlineMatch({ matchId, host: user });
+    setGamaoStudyGame(null);
+    setGamaoMode('online');
+    setGamaoOnlineMatchId(created.id);
+    setGamaoOnlineMatch(created);
+    setGamaoState(created.gameState);
+    setGamaoHistory([]);
+    setGamaoUndoStack([]);
+    setGamaoSubUndoStack([]);
+    setGamaoTurnBaseBoard(null);
+    setGamaoDrawerOpen(false);
+    showToast(`Sala de Gamão ${created.inviteCode} criada! Compartilhe o link.`);
+  }, [user, showToast]);
+
+  const handleJoinGamaoOnlineMatch = useCallback(
+    async (code: string) => {
+      if (!user) return;
+      const joined = await findAndJoinGamaoMatchByCode(code, user);
+      if (!joined) {
+        throw new Error('Código não encontrado ou sala já ocupada.');
+      }
+      setGamaoStudyGame(null);
+      setGamaoMode('online');
+      setGamaoOnlineMatchId(joined.id);
+      setGamaoUndoStack([]);
+      setGamaoSubUndoStack([]);
+      setGamaoTurnBaseBoard(null);
+      showToast(`Você entrou na mesa de Gamão (${joined.inviteCode})!`);
+    },
+    [user, showToast]
+  );
+
+  const handleCopyGamaoInviteLink = useCallback(() => {
+    if (!gamaoOnlineMatch) return;
+    const url = `${window.location.origin}${window.location.pathname}?gamao=${gamaoOnlineMatch.id}`;
+    navigator.clipboard?.writeText(url);
+    setGamaoInviteCopied(true);
+    window.setTimeout(() => setGamaoInviteCopied(false), 2000);
+  }, [gamaoOnlineMatch]);
+
+  const gamaoDisplayState: GamaoGameState = useMemo(() => {
+    if (!gamaoStudyGame) return gamaoState;
+    if (gamaoStudyIndex === 0) return createInitialGamaoGame('w');
+    const step = gamaoStudyGame.history[gamaoStudyIndex - 1];
+    if (!step?.snapshot) return gamaoState;
+    const snap = step.snapshot;
+    return {
+      points: snap.points,
+      bar: snap.bar,
+      off: snap.off,
+      turn: snap.turn,
+      dice: snap.dice,
+      remainingDice: [],
+      turnMoves: [],
+      turnNumber: snap.turnNumber,
+      winner: snap.off.w === 15 ? 'w' : snap.off.b === 15 ? 'b' : null,
+      winMultiplier: 1,
+      resultReason: '',
+    };
+  }, [gamaoStudyGame, gamaoStudyIndex, gamaoState]);
+
+  const gamaoRecommendation = useMemo(() => {
+    if (gamaoStudyGame || gamaoState.winner || !gamaoState.dice) return null;
+    if (gamaoMode !== 'learning' && !gamaoShowHint) return null;
+    const perspective: GamaoColor =
+      gamaoMode === 'local' ? gamaoState.turn : gamaoMyColor;
+    return analyzeGamaoPosition(gamaoState, perspective);
+  }, [gamaoStudyGame, gamaoState, gamaoMode, gamaoShowHint, gamaoMyColor]);
+
+  const gamaoEvalScore = useMemo(() => {
+    if (gamaoStudyGame) {
+      const s = gamaoStudyIndex > 0 ? gamaoStudyGame.history[gamaoStudyIndex - 1] : null;
+      if (!s) return 50;
+      return gamaoMyColor === 'w' ? s.evalScore : 100 - s.evalScore;
+    }
+    return evaluateGamaoBoard(gamaoState, gamaoMyColor);
+  }, [gamaoStudyGame, gamaoStudyIndex, gamaoState, gamaoMyColor]);
+
+  const gamaoCurrentHistory = gamaoStudyGame ? gamaoStudyGame.history : gamaoHistory;
+  const gamaoLastAnalyzed = gamaoStudyGame
+    ? gamaoStudyIndex > 0
+      ? gamaoStudyGame.history[gamaoStudyIndex - 1] || null
+      : null
+    : gamaoHistory[gamaoHistory.length - 1] || null;
+  const gamaoAccuracy = gamaoStudyGame
+    ? gamaoStudyGame.accuracy
+    : computeGamaoAccuracy(gamaoHistory, gamaoMyColor);
+
+  const gamaoMyName =
+    gamaoMode === 'online' && gamaoOnlineMatch
+      ? gamaoMyColor === 'w'
+        ? gamaoOnlineMatch.hostName
+        : gamaoOnlineMatch.guestName || 'Você'
+      : user?.displayName || 'Você (Brancas)';
+
+  const gamaoOppName =
+    gamaoMode === 'online' && gamaoOnlineMatch
+      ? gamaoMyColor === 'w'
+        ? gamaoOnlineMatch.guestName || 'Aguardando amigo...'
+        : gamaoOnlineMatch.hostName
+      : `Bot (${
+          gamaoDifficulty === 'beginner'
+            ? 'Iniciante'
+            : gamaoDifficulty === 'intermediate'
+              ? 'Intermediário'
+              : gamaoDifficulty === 'advanced'
+                ? 'Avançado'
+                : 'Mestre'
+        })`;
+
   return (
     <ErrorBoundary>
       <div className="w-full min-h-[100dvh] lg:h-[100dvh] bg-[#0e1014] flex flex-col select-none">
@@ -1800,6 +2495,18 @@ export default function App() {
           onSelectGame={handleSelectGame}
           onSelectTab={(tab) => {
             setTopTab(tab);
+            if (activeGame === 'gamao') {
+              if (tab === 'matches') {
+                setGamaoDrawerTab('history');
+                setGamaoDrawerOpen(true);
+              } else if (tab === 'learn') {
+                setGamaoDrawerTab('lessons');
+                setGamaoDrawerOpen(true);
+              } else {
+                setGamaoDrawerOpen(false);
+              }
+              return;
+            }
             if (activeGame === 'truco') {
               if (tab === 'matches') {
                 setTrucoDrawerTab('history');
@@ -1809,6 +2516,23 @@ export default function App() {
                 setTrucoDrawerOpen(true);
               } else {
                 setTrucoDrawerOpen(false);
+              }
+              return;
+            }
+            if (activeGame === 'home') {
+              if (tab === 'matches') {
+                handleSelectGame('chess');
+                setDrawerTab('history');
+                setDrawerOpen(true);
+              } else if (tab === 'learn') {
+                handleSelectGame('chess');
+                if (mode !== 'online') {
+                  setMode('learning');
+                  setShowHintArrow(true);
+                }
+                setDrawerOpen(false);
+              } else {
+                setDrawerOpen(false);
               }
               return;
             }
@@ -1835,7 +2559,12 @@ export default function App() {
           }}
           onEnableBrowserNotifications={handleEnableBrowserNotifications}
           onOpenMatchFromNotif={(mId, gameType) => {
-            if (gameType === 'truco') {
+            if (gameType === 'gamao') {
+              handleSelectGame('gamao');
+              setGamaoOnlineMatchId(mId);
+              setGamaoMode('online');
+              setGamaoStudyGame(null);
+            } else if (gameType === 'truco') {
               handleSelectGame('truco');
               setTrucoOnlineMatchId(mId);
               setTrucoMode('online');
@@ -1861,36 +2590,170 @@ export default function App() {
           </div>
         )}
 
-        {/* Mobile Quick Switcher between Xadrez & Truco */}
-        <div className="md:hidden w-full max-w-[min(96vw,540px)] mx-auto px-2.5 pt-2">
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#14171d] border border-white/10">
-            <button
-              type="button"
-              onClick={() => handleSelectGame('chess')}
-              className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                activeGame === 'chess'
-                  ? 'bg-[#c89d54] text-[#0e1014]'
-                  : 'text-[#a8a49c] hover:text-[#f3f1ec]'
-              }`}
-            >
-              Xadrez 2D
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectGame('truco')}
-              className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                activeGame === 'truco'
-                  ? 'bg-[#c89d54] text-[#0e1014]'
-                  : 'text-[#a8a49c] hover:text-[#f3f1ec]'
-              }`}
-            >
-              Truco Paulista
-            </button>
+        {/* Mobile Quick Switcher between Início, Xadrez, Truco & Gamão (shown inside a game) */}
+        {activeGame !== 'home' && (
+          <div className="md:hidden w-full max-w-[min(96vw,540px)] mx-auto px-2.5 pt-2">
+            <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#14171d] border border-white/10">
+              <button
+                type="button"
+                onClick={() => {
+                  handleSelectGame('home');
+                  setTopTab('play');
+                }}
+                className="min-h-[38px] rounded-lg text-xs font-medium text-[#a8a49c] hover:text-[#f3f1ec] transition-colors cursor-pointer"
+              >
+                Início
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectGame('chess')}
+                className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  activeGame === 'chess'
+                    ? 'bg-[#c89d54] text-[#0e1014]'
+                    : 'text-[#a8a49c] hover:text-[#f3f1ec]'
+                }`}
+              >
+                Xadrez
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectGame('truco')}
+                className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  activeGame === 'truco'
+                    ? 'bg-[#c89d54] text-[#0e1014]'
+                    : 'text-[#a8a49c] hover:text-[#f3f1ec]'
+                }`}
+              >
+                Truco
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectGame('gamao')}
+                className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  activeGame === 'gamao'
+                    ? 'bg-[#c89d54] text-[#0e1014]'
+                    : 'text-[#a8a49c] hover:text-[#f3f1ec]'
+                }`}
+              >
+                Gamão
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* Main Responsive Workspace (Xadrez OR Truco) */}
-        {activeGame === 'chess' ? (
+        {/* Main Responsive Workspace: Home Hub, Xadrez, Truco OR Gamão */}
+        {activeGame === 'home' ? (
+          <HomeHub
+            userId={user?.uid}
+            chessActiveMovesCount={analyzedMoves.length}
+            chessIsOver={isGameOver}
+            trucoPlayerScore={trucoState.playerScore}
+            trucoOpponentScore={trucoState.opponentScore}
+            trucoHandNumber={trucoState.handNumber}
+            trucoIsOver={Boolean(trucoState.matchWinner)}
+            trucoHistoryCount={trucoHistory.length}
+            gamaoTurnNumber={gamaoState.turnNumber}
+            gamaoPipWhite={getPipCount(gamaoState, 'w')}
+            gamaoPipBlack={getPipCount(gamaoState, 'b')}
+            gamaoIsOver={Boolean(gamaoState.winner)}
+            gamaoHistoryCount={gamaoHistory.length}
+            chessOnlineMatches={onlineMatches}
+            trucoOnlineMatches={trucoOnlineMatches}
+            gamaoOnlineMatches={gamaoOnlineMatches}
+            chessSavedCount={cloudGames.length}
+            trucoSavedCount={trucoCloudGames.length}
+            gamaoSavedCount={gamaoCloudGames.length}
+            onPlayChess={() => {
+              handleSelectGame('chess');
+              setTopTab('play');
+            }}
+            onLearnChess={() => {
+              handleSelectGame('chess');
+              if (mode !== 'online') {
+                setMode('learning');
+                setShowHintArrow(true);
+              }
+              setTopTab('learn');
+            }}
+            onNewChess={() => {
+              handleSelectGame('chess');
+              setDrawerTab('new');
+              setDrawerOpen(true);
+            }}
+            onHistoryChess={() => {
+              handleSelectGame('chess');
+              setDrawerTab('history');
+              setDrawerOpen(true);
+              setTopTab('matches');
+            }}
+            onPlayTruco={() => {
+              handleSelectGame('truco');
+              setTopTab('play');
+            }}
+            onLearnTruco={() => {
+              handleSelectGame('truco');
+              setTrucoDrawerTab('lessons');
+              setTrucoDrawerOpen(true);
+              setTopTab('learn');
+            }}
+            onNewTruco={() => {
+              handleSelectGame('truco');
+              setTrucoDrawerTab('new');
+              setTrucoDrawerOpen(true);
+            }}
+            onHistoryTruco={() => {
+              handleSelectGame('truco');
+              setTrucoDrawerTab('history');
+              setTrucoDrawerOpen(true);
+              setTopTab('matches');
+            }}
+            onPlayGamao={() => {
+              handleSelectGame('gamao');
+              setTopTab('play');
+            }}
+            onLearnGamao={() => {
+              handleSelectGame('gamao');
+              setGamaoDrawerTab('lessons');
+              setGamaoDrawerOpen(true);
+              setTopTab('learn');
+            }}
+            onNewGamao={() => {
+              handleSelectGame('gamao');
+              setGamaoDrawerTab('new');
+              setGamaoDrawerOpen(true);
+            }}
+            onHistoryGamao={() => {
+              handleSelectGame('gamao');
+              setGamaoDrawerTab('history');
+              setGamaoDrawerOpen(true);
+              setTopTab('matches');
+            }}
+            onOpenChessOnlineMatch={(m) => {
+              handleSelectGame('chess');
+              setActiveOnlineMatchId(m.id);
+              setMode('online');
+              setStudyGame(null);
+              if (user) {
+                const myColor: PieceColor = m.blackPlayerId === user.uid ? 'b' : 'w';
+                setPlayerColor(myColor);
+                setBoardOrientation(myColor);
+              }
+            }}
+            onOpenTrucoOnlineMatch={(m) => {
+              handleSelectGame('truco');
+              setTrucoOnlineMatchId(m.id);
+              setTrucoMode('online');
+              setTrucoStudyGame(null);
+            }}
+            onOpenGamaoOnlineMatch={(m) => {
+              handleSelectGame('gamao');
+              setGamaoOnlineMatchId(m.id);
+              setGamaoMode('online');
+              setGamaoStudyGame(null);
+            }}
+            onOpenAppModal={() => setAndroidModalOpen(true)}
+          />
+        ) : activeGame === 'chess' ? (
         <main className="flex-1 w-full max-w-6xl mx-auto px-2.5 sm:px-5 pt-2 pb-20 lg:pb-4 lg:py-4 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_370px] gap-3 lg:gap-7 items-center lg:items-start lg:overflow-y-auto">
           {/* Left / Center Stage: Opponent Bar + Square 2D Board + Player Bar + Desktop Controls */}
           <section className="w-full max-w-[min(96vw,540px)] lg:max-w-[min(70vh,580px)] mx-auto flex flex-col items-center">
@@ -2004,7 +2867,7 @@ export default function App() {
             />
           </aside>
         </main>
-        ) : (
+        ) : activeGame === 'truco' ? (
         <main className="flex-1 w-full max-w-6xl mx-auto px-2.5 sm:px-5 pt-2 pb-20 lg:pb-4 lg:py-4 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_370px] gap-3 lg:gap-7 items-center lg:items-start lg:overflow-y-auto">
           <section className="w-full max-w-[min(96vw,540px)] lg:max-w-[min(74vh,580px)] mx-auto flex flex-col items-center">
             <TrucoTable2D
@@ -2155,6 +3018,111 @@ export default function App() {
               onOpenLessons={() => {
                 setTrucoDrawerTab('lessons');
                 setTrucoDrawerOpen(true);
+              }}
+            />
+          </aside>
+        </main>
+        ) : (
+        <main className="flex-1 w-full max-w-6xl mx-auto px-2.5 sm:px-5 pt-2 pb-20 lg:pb-4 lg:py-4 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_370px] gap-3 lg:gap-7 items-center lg:items-start lg:overflow-y-auto">
+          <section className="w-full max-w-[min(96vw,580px)] lg:max-w-[660px] mx-auto flex flex-col items-center">
+            <GamaoBoard2D
+              gameState={gamaoDisplayState}
+              mode={gamaoMode}
+              myColor={gamaoMyColor}
+              myName={gamaoMyName}
+              opponentName={gamaoOppName}
+              theme={theme}
+              isAiThinking={gamaoAiThinking}
+              isOnlineWaiting={gamaoMode === 'online' && gamaoOnlineMatch?.status === 'waiting'}
+              isStudying={Boolean(gamaoStudyGame)}
+              showingHint={gamaoShowHint}
+              recommendation={gamaoRecommendation}
+              canUndoTurn={
+                gamaoMode !== 'online' &&
+                !gamaoStudyGame &&
+                gamaoUndoStack.length > 0 &&
+                !gamaoAiThinking
+              }
+              canUndoSubMove={
+                !gamaoStudyGame && gamaoSubUndoStack.length > 0 && !gamaoAiThinking
+              }
+              soundEnabled={soundEnabled}
+              onRollDice={handleGamaoRollDice}
+              onPlaySubMove={handleGamaoSubMove}
+              onUndoSubMove={handleGamaoUndoSubMove}
+              onPassBlockedTurn={handleGamaoPassBlockedTurn}
+              onUndoTurn={handleGamaoUndoTurn}
+              onToggleHint={() => setGamaoShowHint((prev) => !prev)}
+              onNewGame={() => {
+                setGamaoDrawerTab('new');
+                setGamaoDrawerOpen(true);
+              }}
+              onOpenHistory={() => {
+                setGamaoDrawerTab('history');
+                setGamaoDrawerOpen(true);
+              }}
+              onOpenLessons={() => {
+                setGamaoDrawerTab('lessons');
+                setGamaoDrawerOpen(true);
+              }}
+              onToggleSound={handleToggleSound}
+              onRematch={() =>
+                handleStartGamaoLocalOrAi({
+                  mode: gamaoMode === 'online' ? 'learning' : gamaoMode,
+                  difficulty: gamaoDifficulty,
+                })
+              }
+            />
+          </section>
+
+          <aside className="w-full max-w-[min(96vw,580px)] lg:max-w-none mx-auto">
+            <GamaoCoachBar
+              mode={gamaoMode}
+              activeTurn={gamaoDisplayState.turn}
+              myColor={gamaoMyColor}
+              isGameOver={Boolean(gamaoState.winner)}
+              gameOverText={
+                gamaoState.winner === gamaoMyColor
+                  ? 'Vitória no Gamão!'
+                  : `${gamaoOppName} venceu!`
+              }
+              isAiThinking={gamaoAiThinking}
+              evalScore={gamaoEvalScore}
+              pipWhite={getPipCount(gamaoDisplayState, 'w')}
+              pipBlack={getPipCount(gamaoDisplayState, 'b')}
+              lastAnalyzedTurn={gamaoLastAnalyzed}
+              recommendation={gamaoRecommendation}
+              showingHint={gamaoShowHint}
+              onToggleHint={() => setGamaoShowHint((prev) => !prev)}
+              onUndoMistake={handleGamaoUndoTurn}
+              canUndo={
+                gamaoMode !== 'online' &&
+                !gamaoStudyGame &&
+                gamaoUndoStack.length > 0 &&
+                !gamaoAiThinking
+              }
+              isStudying={Boolean(gamaoStudyGame)}
+              studyTitle={gamaoStudyGame?.title || ''}
+              studyIndex={gamaoStudyIndex}
+              studyTotal={gamaoStudyGame?.history.length || 0}
+              onStudyStep={(idx) => setGamaoStudyIndex(idx)}
+              onExitStudy={() => {
+                setGamaoStudyGame(null);
+                setGamaoShowHint(false);
+              }}
+              onlineInviteCode={gamaoOnlineMatch?.inviteCode}
+              onlineWaiting={gamaoOnlineMatch?.status === 'waiting'}
+              onCopyInviteLink={handleCopyGamaoInviteLink}
+              inviteCopied={gamaoInviteCopied}
+              soundEnabled={soundEnabled}
+              onToggleSound={handleToggleSound}
+              onOpenDetails={() => {
+                setGamaoDrawerTab('study');
+                setGamaoDrawerOpen(true);
+              }}
+              onOpenLessons={() => {
+                setGamaoDrawerTab('lessons');
+                setGamaoDrawerOpen(true);
               }}
             />
           </aside>
@@ -2361,6 +3329,120 @@ export default function App() {
           }}
           onCopyInviteLink={handleCopyTrucoInviteLink}
           inviteCopied={trucoInviteCopied}
+        />
+
+        {/* Slide-Over Drawer / Mobile Bottom Sheet (Gamão) */}
+        <GamaoDrawer
+          open={gamaoDrawerOpen}
+          activeSubTab={gamaoDrawerTab}
+          onChangeSubTab={setGamaoDrawerTab}
+          onClose={() => {
+            setGamaoDrawerOpen(false);
+            setTopTab(gamaoMode === 'learning' ? 'learn' : 'play');
+          }}
+          user={user}
+          onSignIn={() => {
+            signInWithGoogle().catch((err) => {
+              showToast(err instanceof Error ? err.message : 'Falha ao entrar com Google.');
+            });
+          }}
+          onStartLocalOrAi={handleStartGamaoLocalOrAi}
+          onCreateOnlineMatch={handleCreateGamaoOnlineMatch}
+          onJoinOnlineMatch={handleJoinGamaoOnlineMatch}
+          cloudGames={gamaoCloudGames}
+          onlineMatches={gamaoOnlineMatches}
+          onResumeCloudGame={(g) => {
+            setGamaoOnlineMatchId(null);
+            setGamaoOnlineMatch(null);
+            setGamaoStudyGame(null);
+            setGamaoGameId(g.id);
+            setGamaoSavedInCloud(true);
+            setGamaoMode(g.mode);
+            setGamaoDifficulty(g.difficulty);
+            setGamaoState({
+              ...g.gameState,
+              dice: null,
+              remainingDice: [],
+              turnMoves: [],
+            });
+            setGamaoHistory(g.history || []);
+            setGamaoUndoStack([]);
+            setGamaoSubUndoStack([]);
+            setGamaoTurnBaseBoard(null);
+            showToast('Partida de Gamão restaurada da nuvem!');
+          }}
+          onStudyCloudGame={(g) => {
+            setGamaoStudyGame({
+              title:
+                g.mode === 'learning'
+                  ? 'Aprendizado'
+                  : g.mode === 'ai'
+                    ? `Vs. Bot (${g.difficulty})`
+                    : 'Local 2P',
+              history: g.history || [],
+              accuracy: g.accuracy,
+            });
+            setGamaoStudyIndex(g.history?.length || 0);
+          }}
+          onDeleteCloudGame={(id) => {
+            deleteCloudGamaoGame(id).catch(() => {});
+          }}
+          onOpenOnlineMatch={(m) => {
+            setGamaoOnlineMatchId(m.id);
+            setGamaoMode('online');
+            setGamaoStudyGame(null);
+          }}
+          currentMode={gamaoMode}
+          currentHistory={gamaoCurrentHistory}
+          playerAccuracy={gamaoAccuracy}
+          isStudying={Boolean(gamaoStudyGame)}
+          studyIndex={gamaoStudyIndex}
+          onStudyJump={(idx) => {
+            if (!gamaoStudyGame) {
+              setGamaoStudyGame({
+                title: 'Revisão Atual',
+                history: gamaoHistory,
+                accuracy: computeGamaoAccuracy(gamaoHistory, gamaoMyColor),
+              });
+            }
+            setGamaoStudyIndex(idx);
+          }}
+          onContinueFromStudy={() => {
+            const targetState: GamaoGameState = {
+              ...gamaoDisplayState,
+              dice: null,
+              remainingDice: [],
+              turnMoves: [],
+            };
+            const slicedHistory = gamaoStudyGame
+              ? gamaoStudyGame.history.slice(0, gamaoStudyIndex)
+              : gamaoHistory;
+            setGamaoStudyGame(null);
+            setGamaoOnlineMatchId(null);
+            setGamaoOnlineMatch(null);
+            setGamaoGameId(createGamaoGameId());
+            setGamaoSavedInCloud(false);
+            setGamaoMode('learning');
+            setGamaoState(targetState);
+            setGamaoHistory(slicedHistory);
+            setGamaoUndoStack([]);
+            setGamaoSubUndoStack([]);
+            setGamaoTurnBaseBoard(null);
+            setGamaoShowHint(true);
+            showToast('Continuando Gamão no Modo Aprendizado.');
+          }}
+          activeOnlineMatch={gamaoOnlineMatch}
+          onResignOnline={() => {
+            if (!gamaoOnlineMatch || !user) return;
+            const res = gamaoMyColor === 'w' ? 'guest_win' : 'host_win';
+            resignGamaoOnlineMatch({
+              matchId: gamaoOnlineMatch.id,
+              userId: user.uid,
+              result: res,
+            }).catch(() => {});
+          }}
+          onCopyInviteLink={handleCopyGamaoInviteLink}
+          inviteCopied={gamaoInviteCopied}
         />
 
         {/* Pawn Promotion Modal */}

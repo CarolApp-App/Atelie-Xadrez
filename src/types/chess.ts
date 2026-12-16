@@ -127,7 +127,7 @@ export interface EngineRecommendation {
 export interface TurnNotificationItem {
   id: string;
   matchId: string;
-  gameType?: 'chess' | 'truco';
+  gameType?: 'chess' | 'truco' | 'gamao';
   title: string;
   message: string;
   timestamp: number;

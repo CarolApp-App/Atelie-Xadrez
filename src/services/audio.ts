@@ -206,6 +206,35 @@ class ChessAudioEngine {
       osc.stop(now + i * 0.08 + 0.28);
     });
   }
+
+  public playDiceRoll(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const clacks = [0, 0.045, 0.095, 0.15];
+    clacks.forEach((offset, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(520 - idx * 45, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(170, now + offset + 0.032);
+      gain.gain.setValueAtTime(0.14 - idx * 0.015, now + offset);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.036);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.04);
+    });
+  }
+
+  public playCheckerMove(isHit = false): void {
+    if (isHit) {
+      this.playCapture();
+      return;
+    }
+    this.playMove();
+  }
 }
 
 export const chessAudio = new ChessAudioEngine();
