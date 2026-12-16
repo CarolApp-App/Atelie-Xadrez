@@ -12,19 +12,13 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: [
-          'icon.svg',
-          'apple-touch-icon.png',
-          'pwa-192x192.png',
-          'pwa-512x512.png',
-          'pwa-maskable-512x512.png',
-        ],
         manifest: {
           id: '/',
-          name: 'Atelier Xadrez & Truco',
+          name: 'Atelier Jogos · Xadrez, Truco & Gamão',
           short_name: 'Atelier',
+          lang: 'pt-BR',
           description:
-            'App de Xadrez 2D e Truco Paulista para iOS e Android com modo aprendizado, análise ao vivo, nuvem e multiplayer online.',
+            'App de Xadrez, Truco Paulista e Gamão Clássico para iOS, Android e Chrome com modo aprendizado, análise ao vivo, nuvem e multiplayer online.',
           theme_color: '#0e1014',
           background_color: '#0e1014',
           display: 'standalone',
@@ -54,7 +48,7 @@ export default defineConfig(() => {
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
           globIgnores: ['**/downloads/**'],
           navigateFallbackDenylist: [/^\/downloads\//],
           runtimeCaching: [

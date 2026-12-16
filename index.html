@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Atelier Jogos · Xadrez & Truco</title>
-    <meta name="description" content="Xadrez 2D e Truco Paulista para iOS e Android com modo aprendizado passo a passo, análise tática, salvamento em nuvem, histórico pós-jogo e partidas online." />
-    <meta property="og:title" content="Atelier Jogos · Xadrez & Truco" />
-    <meta property="og:description" content="Jogue e aprenda Xadrez 2D e Truco Paulista no iOS, Android e navegador com coach ao vivo, nuvem e multiplayer." />
+    <title>Atelier Jogos · Xadrez, Truco &amp; Gamão</title>
+    <meta name="description" content="Xadrez, Truco Paulista e Gamão Clássico para iOS, Android e Chrome com modo aprendizado passo a passo, análise tática, salvamento em nuvem e partidas online." />
+    <meta property="og:title" content="Atelier Jogos · Xadrez, Truco &amp; Gamão" />
+    <meta property="og:description" content="Jogue e aprenda Xadrez, Truco Paulista e Gamão Clássico no iOS, Android e Chrome com coach ao vivo, nuvem e multiplayer." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#0e1014" />
@@ -19,6 +19,18 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script>
+      window.__deferredPwaPrompt = null;
+      window.__pwaInstalled = false;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__deferredPwaPrompt = e;
+      });
+      window.addEventListener('appinstalled', function () {
+        window.__pwaInstalled = true;
+        window.__deferredPwaPrompt = null;
+      });
+    </script>
   </head>
   <body class="bg-[#0e1014] text-[#f3f1ec] antialiased selection:bg-[#c89d54]/30 selection:text-[#f3f1ec] overflow-x-hidden">
     <div id="root"></div>

@@ -257,7 +257,18 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'new' | 'history' | 'study'>('new');
   const [topTab, setTopTab] = useState<'play' | 'matches' | 'learn'>('play');
-  const [androidModalOpen, setAndroidModalOpen] = useState(false);
+  const [androidModalOpen, setAndroidModalOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('install') === '1';
+  });
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('install')) {
+      url.searchParams.delete('install');
+      window.history.replaceState({}, '', url.toString());
+    }
+  }, []);
 
   // Truco State
   const [trucoGameId, setTrucoGameId] = useState<string>(() => createTrucoGameId());
