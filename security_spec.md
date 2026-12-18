@@ -22,3 +22,4 @@
 10. Host attempting to overwrite `hostId` or `createdAt` during an update on `/onlineMatches/m1`.
 11. Attacker attempting to inject a 200KB string into `fen` or `id` (resource poisoning).
 12. Host attempting to join their own `/onlineMatches/m1` as `guestId` (`request.auth.uid == existing().hostId`).
+13. `quizGames/{gameId}` belongs exclusively to `ownerId == request.auth.uid`, enforces strict key/size bounds (`score <= 50000`, `totalQuestions <= 50`, `history.size() <= 50`), and terminally locks once `status == 'completed'`.

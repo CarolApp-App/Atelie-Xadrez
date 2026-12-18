@@ -4,13 +4,17 @@ import {
   BookOpen,
   Dices,
   GraduationCap,
+  HelpCircle,
   History,
+  SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Users,
 } from 'lucide-react';
 import chessCardImg from '../assets/images/game_card_chess.jpg';
 import trucoCardImg from '../assets/images/game_card_truco.jpg';
 import gamaoCardImg from '../assets/images/game_card_backgammon.jpg';
+import quizCardImg from '../assets/images/game_card_quiz.jpg';
 import type { OnlineMatchRecord } from '../types/chess';
 import type { TrucoOnlineMatchRecord } from '../types/truco';
 import type { GamaoOnlineMatchRecord } from '../types/gamao';
@@ -29,12 +33,19 @@ interface HomeHubProps {
   gamaoPipBlack: number;
   gamaoIsOver: boolean;
   gamaoHistoryCount: number;
+  quizThemeLabel: string;
+  quizCurrentIndex: number;
+  quizTotalQuestions: number;
+  quizScore: number;
+  quizIsOver: boolean;
+  quizHistoryCount: number;
   chessOnlineMatches: OnlineMatchRecord[];
   trucoOnlineMatches: TrucoOnlineMatchRecord[];
   gamaoOnlineMatches: GamaoOnlineMatchRecord[];
   chessSavedCount: number;
   trucoSavedCount: number;
   gamaoSavedCount: number;
+  quizSavedCount: number;
   onPlayChess: () => void;
   onLearnChess: () => void;
   onNewChess: () => void;
@@ -47,6 +58,10 @@ interface HomeHubProps {
   onLearnGamao: () => void;
   onNewGamao: () => void;
   onHistoryGamao: () => void;
+  onPlayQuiz: () => void;
+  onLearnQuiz: () => void;
+  onNewQuiz: () => void;
+  onHistoryQuiz: () => void;
   onOpenChessOnlineMatch: (match: OnlineMatchRecord) => void;
   onOpenTrucoOnlineMatch: (match: TrucoOnlineMatchRecord) => void;
   onOpenGamaoOnlineMatch: (match: GamaoOnlineMatchRecord) => void;
@@ -67,12 +82,19 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   gamaoPipBlack,
   gamaoIsOver,
   gamaoHistoryCount,
+  quizThemeLabel,
+  quizCurrentIndex,
+  quizTotalQuestions,
+  quizScore,
+  quizIsOver,
+  quizHistoryCount,
   chessOnlineMatches,
   trucoOnlineMatches,
   gamaoOnlineMatches,
   chessSavedCount,
   trucoSavedCount,
   gamaoSavedCount,
+  quizSavedCount,
   onPlayChess,
   onLearnChess,
   onNewChess,
@@ -85,6 +107,10 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   onLearnGamao,
   onNewGamao,
   onHistoryGamao,
+  onPlayQuiz,
+  onLearnQuiz,
+  onNewQuiz,
+  onHistoryQuiz,
   onOpenChessOnlineMatch,
   onOpenTrucoOnlineMatch,
   onOpenGamaoOnlineMatch,
@@ -93,10 +119,12 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   const [chessImgFailed, setChessImgFailed] = useState(false);
   const [trucoImgFailed, setTrucoImgFailed] = useState(false);
   const [gamaoImgFailed, setGamaoImgFailed] = useState(false);
+  const [quizImgFailed, setQuizImgFailed] = useState(false);
 
   const hasOngoingChess = chessActiveMovesCount > 0 && !chessIsOver;
   const hasOngoingTruco = trucoHistoryCount > 0 && !trucoIsOver;
   const hasOngoingGamao = gamaoHistoryCount > 0 && !gamaoIsOver;
+  const hasOngoingQuiz = quizHistoryCount > 0 && !quizIsOver;
 
   const activeChessRooms = chessOnlineMatches.filter((m) => m.status !== 'completed');
   const activeTrucoRooms = trucoOnlineMatches.filter((m) => m.status !== 'completed');
@@ -106,7 +134,7 @@ export const HomeHub: React.FC<HomeHubProps> = ({
 
   return (
     <main className="flex-1 w-full overflow-y-auto">
-      <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 lg:py-10 space-y-8 pb-16">
+      <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 lg:py-10 space-y-8 pb-16">
         {/* Editorial Intro Header */}
         <section className="max-w-2xl space-y-2.5">
           <div className="text-xs font-medium tracking-wide text-[#c89d54]">
@@ -119,15 +147,15 @@ export const HomeHub: React.FC<HomeHubProps> = ({
             Escolha sua mesa e jogue com inteligência.
           </h1>
           <p className="text-sm sm:text-[15px] text-[#a8a49c] leading-relaxed">
-            Xadrez, Truco Paulista e Gamão Clássico com oponente inteligente, aprendizado guiado
-            passo a passo, estudo pós-jogo e salas online em tempo real com amigos.
+            Xadrez, Truco Paulista, Gamão Clássico e Quiz Temático com modos de aprendizado passo a
+            passo, estudo pós-jogo, temas variados e salas online em tempo real.
           </p>
         </section>
 
         {/* Primary Available Games Grid */}
         <section
           aria-label="Jogos disponíveis"
-          className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 lg:gap-6 items-stretch"
+          className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5 items-stretch"
         >
           {/* GAME CARD 1: XADREZ */}
           <article className="group bg-[#14171d] border border-white/10 hover:border-[#c89d54]/45 rounded-2xl overflow-hidden flex flex-col transition-colors duration-200 shadow-2xl">
@@ -312,7 +340,7 @@ export const HomeHub: React.FC<HomeHubProps> = ({
           </article>
 
           {/* GAME CARD 3: GAMÃO CLÁSSICO */}
-          <article className="group bg-[#14171d] border border-white/10 hover:border-[#c89d54]/45 rounded-2xl overflow-hidden flex flex-col transition-colors duration-200 shadow-2xl md:col-span-2 lg:col-span-1">
+          <article className="group bg-[#14171d] border border-white/10 hover:border-[#c89d54]/45 rounded-2xl overflow-hidden flex flex-col transition-colors duration-200 shadow-2xl">
             <button
               type="button"
               onClick={onPlayGamao}
@@ -396,6 +424,98 @@ export const HomeHub: React.FC<HomeHubProps> = ({
                   >
                     <Users className="w-3.5 h-3.5 text-[#c89d54]" />
                     <span>Nova / Online</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          {/* GAME CARD 4: QUIZ TEMÁTICO */}
+          <article className="group bg-[#14171d] border border-white/10 hover:border-[#c89d54]/45 rounded-2xl overflow-hidden flex flex-col transition-colors duration-200 shadow-2xl">
+            <button
+              type="button"
+              onClick={onPlayQuiz}
+              className="relative w-full aspect-[16/9] overflow-hidden bg-[#161a24] text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c89d54]"
+            >
+              {!quizImgFailed ? (
+                <img
+                  src={quizCardImg}
+                  alt="Palco editorial de quiz temático com globos, instrumentos musicais, bússola e ícones de conhecimento"
+                  referrerPolicy="no-referrer"
+                  onError={() => setQuizImgFailed(true)}
+                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                />
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#1f2433] via-[#171c28] to-[#0e1014]">
+                  <Sparkles className="w-9 h-9 text-[#e5c482]" />
+                  <span className="text-xs text-[#d6d2c9] mt-1">16+ Temas & Livre</span>
+                </div>
+              )}
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-gradient-to-t from-[#14171d] via-[#14171d]/30 to-transparent"
+              />
+              <div className="absolute bottom-3 left-5 right-5 flex items-end justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-medium text-[#e5c482]">
+                    Desafios · 16+ Temas & Livre
+                  </div>
+                  <h2 className="font-display text-2xl font-semibold text-[#f3f1ec] leading-tight">
+                    Quiz Temático
+                  </h2>
+                </div>
+                {hasOngoingQuiz && (
+                  <span className="text-[11px] font-mono-tabular text-emerald-300 font-semibold whitespace-nowrap shrink-0">
+                    Q{Math.min(quizCurrentIndex + 1, quizTotalQuestions)}/{quizTotalQuestions} ·{' '}
+                    {quizScore} pts
+                  </span>
+                )}
+              </div>
+            </button>
+
+            <div className="p-5 flex-1 flex flex-col justify-between gap-5">
+              <div className="space-y-3">
+                <p className="text-xs sm:text-[13px] text-[#c7c3ba] leading-relaxed">
+                  Geografia, Matemática, Música, Aviação, Dança, Personagens e mais 10 temas — além
+                  de busca livre, criador próprio e explicações comentadas.
+                </p>
+                <div className="text-[11px] text-[#8f8c84] flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span>{hasOngoingQuiz ? quizThemeLabel : '16+ Temas'}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Modo Aprendizado</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Duelo 2P</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Quiz Próprio</span>
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-white/8 space-y-2.5">
+                <button
+                  type="button"
+                  onClick={onPlayQuiz}
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-[#c89d54] text-[#0e1014] text-xs sm:text-sm font-semibold hover:bg-[#d8ae66] active:scale-[0.99] transition-all flex items-center justify-between cursor-pointer"
+                >
+                  <span>{hasOngoingQuiz ? 'Continuar Quiz' : 'Jogar Quiz'}</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={onLearnQuiz}
+                    className="min-h-[42px] px-2.5 rounded-xl bg-[#1a1e26] border border-white/10 text-xs font-medium text-[#f3f1ec] hover:bg-white/10 flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                  >
+                    <GraduationCap className="w-3.5 h-3.5 text-[#c89d54]" />
+                    <span>Passos de Ensino</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onNewQuiz}
+                    className="min-h-[42px] px-2.5 rounded-xl bg-[#1a1e26] border border-white/10 text-xs font-medium text-[#f3f1ec] hover:bg-white/10 flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-[#c89d54]" />
+                    <span>Escolher Tema</span>
                   </button>
                 </div>
               </div>
@@ -528,10 +648,10 @@ export const HomeHub: React.FC<HomeHubProps> = ({
           </section>
         )}
 
-        {/* Bottom 4-Column Utility Strip (Zero Dead Clicks) */}
+        {/* Bottom 5-Column Utility Strip (Zero Dead Clicks) */}
         <section
           aria-label="Recursos e acesso rápido"
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 pt-2 border-t border-white/10"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 pt-2 border-t border-white/10"
         >
           <button
             type="button"
@@ -583,6 +703,24 @@ export const HomeHub: React.FC<HomeHubProps> = ({
                 {gamaoSavedCount > 0
                   ? `${gamaoSavedCount} partida(s) com análise de turnos.`
                   : 'Estude capturas, primes e corrida de pips.'}
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={onHistoryQuiz}
+            className="text-left p-4 rounded-2xl bg-[#14171d] border border-white/10 hover:border-white/25 transition-colors flex items-start gap-3 cursor-pointer"
+          >
+            <HelpCircle className="w-4 h-4 text-[#c89d54] shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-[#f3f1ec]">
+                Histórico de Quiz
+              </div>
+              <div className="text-[11px] text-[#9d9a92] mt-1 leading-relaxed">
+                {quizSavedCount > 0
+                  ? `${quizSavedCount} rodada(s) salva(s) com explicações.`
+                  : 'Reveja respostas e acertos por tema.'}
               </div>
             </div>
           </button>

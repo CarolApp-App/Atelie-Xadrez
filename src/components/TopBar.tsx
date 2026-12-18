@@ -7,11 +7,11 @@ import { PWAInstallButton } from './AndroidAppModal';
 interface TopBarProps {
   user: User | null;
   authReady: boolean;
-  activeGame: 'home' | 'chess' | 'truco' | 'gamao';
+  activeGame: 'home' | 'chess' | 'truco' | 'gamao' | 'quiz';
   activeTab: 'play' | 'matches' | 'learn';
   notifications: TurnNotificationItem[];
   browserNotifPermission: NotificationPermission | 'unsupported';
-  onSelectGame: (game: 'home' | 'chess' | 'truco' | 'gamao') => void;
+  onSelectGame: (game: 'home' | 'chess' | 'truco' | 'gamao' | 'quiz') => void;
   onSelectTab: (tab: 'play' | 'matches' | 'learn') => void;
   onSignIn: () => void;
   onSignOut: () => void;
@@ -55,8 +55,8 @@ export const TopBar: React.FC<TopBarProps> = ({
         Atelier Jogos
       </button>
 
-      {/* Zone 2: Concise navigation links (<= 5 single-line items) */}
-      <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
+      {/* Zone 2: Concise navigation links (single-line items) */}
+      <nav className="hidden md:flex items-center gap-4 lg:gap-6 text-sm font-medium">
         <button
           type="button"
           onClick={() => {
@@ -118,6 +118,22 @@ export const TopBar: React.FC<TopBarProps> = ({
           }`}
         >
           Gamão
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onSelectGame('quiz');
+            onSelectTab('play');
+          }}
+          className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
+            activeGame === 'quiz' && activeTab === 'play'
+              ? 'text-[#f3f1ec] border-[#c89d54]'
+              : activeGame === 'quiz'
+                ? 'text-[#e5c482] border-transparent hover:text-[#f3f1ec]'
+                : 'text-[#9d9a92] border-transparent hover:text-[#f3f1ec]'
+          }`}
+        >
+          Quiz
         </button>
         <button
           type="button"

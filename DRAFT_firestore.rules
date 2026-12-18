@@ -597,5 +597,64 @@ service cloud.firestore {
         && existing().hostId == request.auth.uid
         && existing().status == 'waiting';
     }
+
+    function isValidQuizGame(data, gameId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'themeId', 'themeLabel', 'mode', 'difficulty',
+          'status', 'result', 'resultReason', 'score', 'correctCount',
+          'totalQuestions', 'bestStreak', 'accuracy', 'gameState',
+          'history', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'themeId', 'themeLabel', 'mode', 'difficulty',
+          'status', 'result', 'resultReason', 'score', 'correctCount',
+          'totalQuestions', 'bestStreak', 'accuracy', 'gameState',
+          'history', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == gameId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.themeId is string && data.themeId.size() >= 1 && data.themeId.size() <= 64
+        && data.themeLabel is string && data.themeLabel.size() >= 1 && data.themeLabel.size() <= 80
+        && data.mode is string && data.mode in ['solo', 'learning', 'local']
+        && data.difficulty is string && data.difficulty in ['beginner', 'intermediate', 'advanced', 'master']
+        && data.status is string && data.status in ['active', 'completed']
+        && data.result is string && data.result in ['ongoing', 'completed', 'p1_win', 'p2_win', 'draw']
+        && data.resultReason is string && data.resultReason.size() <= 60
+        && data.score is number && data.score >= 0 && data.score <= 50000
+        && data.correctCount is number && data.correctCount >= 0 && data.correctCount <= 50
+        && data.totalQuestions is number && data.totalQuestions >= 1 && data.totalQuestions <= 50
+        && data.bestStreak is number && data.bestStreak >= 0 && data.bestStreak <= 50
+        && data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100
+        && data.gameState is map
+        && data.history is list && data.history.size() <= 50
+        && (data.history.size() == 0 || data.history[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /quizGames/{gameId} {
+      allow get: if isSignedIn() && isValidId(gameId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(gameId)
+        && isValidQuizGame(incoming(), gameId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(gameId)
+        && isValidQuizGame(incoming(), gameId)
+        && existing().ownerId == request.auth.uid
+        && existing().status == 'active'
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().mode == existing().mode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'result', 'resultReason', 'score', 'correctCount',
+          'bestStreak', 'accuracy', 'gameState', 'history', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(gameId) && existing().ownerId == request.auth.uid;
+    }
   }
 }

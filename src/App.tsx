@@ -18,6 +18,9 @@ import { TrucoTable2D } from './components/TrucoTable2D';
 import { GamaoBoard2D } from './components/GamaoBoard2D';
 import { GamaoCoachBar } from './components/GamaoCoachBar';
 import { GamaoDrawer } from './components/GamaoDrawer';
+import { QuizBoard2D } from './components/QuizBoard2D';
+import { QuizCoachBar } from './components/QuizCoachBar';
+import { QuizDrawer } from './components/QuizDrawer';
 import { chessAudio } from './services/audio';
 import {
   computeAccuracyFromMoves,
@@ -34,6 +37,7 @@ import {
   createTrucoOnlineMatch,
   deleteCloudGamaoGame,
   deleteCloudGame,
+  deleteCloudQuizGame,
   deleteCloudTrucoGame,
   ensureUserProfile,
   findAndJoinGamaoMatchByCode,
@@ -43,6 +47,7 @@ import {
   resignTrucoOnlineMatch,
   saveCloudGamaoGame,
   saveCloudGame,
+  saveCloudQuizGame,
   saveCloudTrucoGame,
   signInWithGoogle,
   signOutUser,
@@ -56,6 +61,7 @@ import {
   subscribeUserGamaoOnlineMatches,
   subscribeUserGames,
   subscribeUserOnlineMatches,
+  subscribeUserQuizGames,
   subscribeUserTrucoGames,
   subscribeUserTrucoOnlineMatches,
   updateOnlineMatchOutcome,
@@ -90,6 +96,13 @@ import {
   rollGamaoDice,
   startGamaoTurnRoll,
 } from './services/gamaoEngine';
+import {
+  advanceQuizQuestion,
+  computeQuizAccuracy,
+  createInitialQuizState,
+  revealQuizHint5050,
+  submitQuizAnswer,
+} from './services/quizEngine';
 import type {
   AnalyzedMove,
   BoardTheme,
@@ -119,11 +132,21 @@ import type {
   GamaoMove,
   GamaoOnlineMatchRecord,
 } from './types/gamao';
+import type {
+  CustomQuizDeck,
+  QuizAnalyzedStep,
+  QuizGameRecord,
+  QuizGameState,
+  QuizMode,
+  QuizThemeId,
+} from './types/quiz';
 
 const INITIAL_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const LOCAL_AUTOSAVE_KEY = 'atelier_xadrez_autosave_v1';
 const TRUCO_AUTOSAVE_KEY = 'atelier_truco_autosave_v1';
 const GAMAO_AUTOSAVE_KEY = 'atelier_gamao_autosave_v1';
+const QUIZ_AUTOSAVE_KEY = 'atelier_quiz_autosave_v1';
+const QUIZ_CUSTOM_DECKS_KEY = 'atelier_quiz_custom_decks_v1';
 const ACTIVE_GAME_STORAGE_KEY = 'atelier_active_game_v1';
 
 function createTrucoGameId(): string {
@@ -132,6 +155,10 @@ function createTrucoGameId(): string {
 
 function createGamaoGameId(): string {
   return `gamao_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function createQuizGameId(): string {
+  return `quiz_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
 const PIECE_WEIGHTS: Record<PieceType, number> = {
@@ -243,7 +270,7 @@ export default function App() {
   const [onlineMatches, setOnlineMatches] = useState<OnlineMatchRecord[]>([]);
 
   // UI & Visual Settings
-  const [activeGame, setActiveGame] = useState<'home' | 'chess' | 'truco' | 'gamao'>(() => {
+  const [activeGame, setActiveGame] = useState<'home' | 'chess' | 'truco' | 'gamao' | 'quiz'>(() => {
     if (typeof window === 'undefined') return 'home';
     const params = new URLSearchParams(window.location.search);
     if (params.get('gamao')) return 'gamao';
@@ -327,6 +354,50 @@ export default function App() {
   } | null>(null);
   const [gamaoStudyIndex, setGamaoStudyIndex] = useState(0);
 
+  // Quiz State
+  const [quizGameId, setQuizGameId] = useState<string>(() => createQuizGameId());
+  const [quizSavedInCloud, setQuizSavedInCloud] = useState(false);
+  const [quizState, setQuizState] = useState<QuizGameState>(() =>
+    createInitialQuizState({
+      selectedThemes: ['aleatorio'],
+      customTopicQuery: '',
+      mode: 'learning',
+      difficulty: 'intermediate',
+      questionCount: 10,
+      timeLimitSec: 0,
+    })
+  );
+  const [quizHistory, setQuizHistory] = useState<QuizAnalyzedStep[]>([]);
+  const [quizSetupOpen, setQuizSetupOpen] = useState(false);
+  const [quizLastStartParams, setQuizLastStartParams] = useState<{
+    selectedThemes: QuizThemeId[];
+    customTopicQuery: string;
+    mode: QuizMode;
+    difficulty: DifficultyLevel;
+    questionCount: number;
+    timeLimitSec: number;
+    activeCustomDeckId?: string | null;
+  }>({
+    selectedThemes: ['aleatorio'],
+    customTopicQuery: '',
+    mode: 'learning',
+    difficulty: 'intermediate',
+    questionCount: 10,
+    timeLimitSec: 0,
+    activeCustomDeckId: null,
+  });
+  const [quizCustomDecks, setQuizCustomDecks] = useState<CustomQuizDeck[]>([]);
+  const [quizCloudGames, setQuizCloudGames] = useState<QuizGameRecord[]>([]);
+  const [quizDrawerOpen, setQuizDrawerOpen] = useState(false);
+  const [quizDrawerTab, setQuizDrawerTab] = useState<'new' | 'lessons' | 'history' | 'study'>('new');
+  const [quizStudyGame, setQuizStudyGame] = useState<{
+    title: string;
+    history: QuizAnalyzedStep[];
+    accuracy: number;
+  } | null>(null);
+  const [quizStudyIndex, setQuizStudyIndex] = useState(0);
+  const quizCompletedSavedRef = useRef(false);
+
   // Active Game State
   const [gameId, setGameId] = useState<string>(() => createGameId());
   const [isSavedInCloud, setIsSavedInCloud] = useState(false);
@@ -398,7 +469,7 @@ export default function App() {
   const trucoMyTurnRef = useRef(false);
   const gamaoMyTurnRef = useRef(false);
 
-  const handleSelectGame = useCallback((game: 'home' | 'chess' | 'truco' | 'gamao') => {
+  const handleSelectGame = useCallback((game: 'home' | 'chess' | 'truco' | 'gamao' | 'quiz') => {
     setActiveGame(game);
     try {
       localStorage.setItem(ACTIVE_GAME_STORAGE_KEY, game);
@@ -489,6 +560,47 @@ export default function App() {
         // Ignore corrupted local Gamão autosave
       }
     }
+
+    try {
+      const rawQuiz = localStorage.getItem(QUIZ_AUTOSAVE_KEY);
+      if (rawQuiz) {
+        const savedQuiz = JSON.parse(rawQuiz) as QuizGameRecord;
+        if (
+          savedQuiz &&
+          savedQuiz.gameState &&
+          Array.isArray(savedQuiz.gameState.questions) &&
+          savedQuiz.gameState.questions.length > 0 &&
+          savedQuiz.status === 'active'
+        ) {
+          setQuizGameId(savedQuiz.id || createQuizGameId());
+          setQuizState(savedQuiz.gameState);
+          setQuizHistory(Array.isArray(savedQuiz.history) ? savedQuiz.history : []);
+          setQuizLastStartParams({
+            selectedThemes: savedQuiz.gameState.selectedThemes || ['aleatorio'],
+            customTopicQuery: savedQuiz.gameState.customTopicQuery || '',
+            mode: savedQuiz.gameState.mode || 'learning',
+            difficulty: savedQuiz.gameState.difficulty || 'intermediate',
+            questionCount: savedQuiz.gameState.questions.length,
+            timeLimitSec: savedQuiz.gameState.timeLimitSec || 0,
+            activeCustomDeckId: null,
+          });
+        }
+      }
+    } catch {
+      // Ignore corrupted local Quiz autosave
+    }
+
+    try {
+      const rawDecks = localStorage.getItem(QUIZ_CUSTOM_DECKS_KEY);
+      if (rawDecks) {
+        const parsedDecks = JSON.parse(rawDecks) as CustomQuizDeck[];
+        if (Array.isArray(parsedDecks)) {
+          setQuizCustomDecks(parsedDecks);
+        }
+      }
+    } catch {
+      // Ignore corrupted local Quiz custom decks
+    }
   }, []);
 
   // Firebase Auth Listener
@@ -521,6 +633,7 @@ export default function App() {
       setTrucoOnlineMatches([]);
       setGamaoCloudGames([]);
       setGamaoOnlineMatches([]);
+      setQuizCloudGames([]);
       return;
     }
 
@@ -690,6 +803,10 @@ export default function App() {
       updateDocTitle();
     });
 
+    const unsubQuizGames = subscribeUserQuizGames(user.uid, (games) => {
+      setQuizCloudGames(games);
+    });
+
     return () => {
       unsubGames();
       unsubOnline();
@@ -697,6 +814,7 @@ export default function App() {
       unsubTrucoOnline();
       unsubGamaoGames();
       unsubGamaoOnline();
+      unsubQuizGames();
     };
   }, [user, showToast]);
 
@@ -2492,6 +2610,194 @@ export default function App() {
                 : 'Mestre'
         })`;
 
+  // ============================================================================
+  // Quiz Temático Persistence & Handlers
+  // ============================================================================
+
+  const persistQuizGame = useCallback(
+    async (params: {
+      id: string;
+      nextState: QuizGameState;
+      nextHistory: QuizAnalyzedStep[];
+      isNewDoc: boolean;
+    }) => {
+      const accuracy = computeQuizAccuracy(params.nextHistory);
+      const isCompleted = params.nextState.phase === 'completed';
+      const status: 'active' | 'completed' = isCompleted ? 'completed' : 'active';
+      const result: 'ongoing' | 'completed' = isCompleted ? 'completed' : 'ongoing';
+      const totalQ = Math.max(1, params.nextState.questions.length);
+      const totalScore = params.nextState.scoreP1 + params.nextState.scoreP2;
+      const totalCorrect = params.nextState.correctP1 + params.nextState.correctP2;
+      const resultReason = isCompleted
+        ? params.nextState.mode === 'local'
+          ? `J1 ${params.nextState.scoreP1} × ${params.nextState.scoreP2} J2 (${totalCorrect}/${totalQ} acertos)`
+          : `${totalCorrect}/${totalQ} acertos (${accuracy}%) · ${totalScore} pts`
+        : '';
+
+      const record: QuizGameRecord = {
+        id: params.id,
+        ownerId: user?.uid || 'local_guest',
+        themeId: params.nextState.themeId,
+        themeLabel: params.nextState.themeLabel,
+        mode: params.nextState.mode,
+        difficulty: params.nextState.difficulty,
+        status,
+        result,
+        resultReason,
+        score: totalScore,
+        correctCount: totalCorrect,
+        totalQuestions: totalQ,
+        bestStreak: params.nextState.bestStreak,
+        accuracy,
+        gameState: params.nextState,
+        history: params.nextHistory,
+      };
+
+      try {
+        localStorage.setItem(QUIZ_AUTOSAVE_KEY, JSON.stringify(record));
+      } catch {
+        // Ignore storage quota issues
+      }
+
+      if (user && !quizCompletedSavedRef.current) {
+        try {
+          await saveCloudQuizGame(record, params.isNewDoc);
+          setQuizSavedInCloud(true);
+          if (isCompleted) {
+            quizCompletedSavedRef.current = true;
+          }
+        } catch (err) {
+          console.error(err);
+        }
+      }
+    },
+    [user]
+  );
+
+  const handleStartQuiz = useCallback(
+    (params: {
+      selectedThemes: QuizThemeId[];
+      customTopicQuery: string;
+      mode: QuizMode;
+      difficulty: DifficultyLevel;
+      questionCount: number;
+      timeLimitSec: number;
+      activeCustomDeckId?: string | null;
+    }) => {
+      const nextState = createInitialQuizState({
+        ...params,
+        customDecks: quizCustomDecks,
+      });
+      const newId = createQuizGameId();
+      quizCompletedSavedRef.current = false;
+      setQuizGameId(newId);
+      setQuizSavedInCloud(false);
+      setQuizLastStartParams(params);
+      setQuizStudyGame(null);
+      setQuizStudyIndex(0);
+      setQuizState(nextState);
+      setQuizHistory([]);
+      setQuizSetupOpen(false);
+      setQuizDrawerOpen(false);
+      setTopTab(params.mode === 'learning' ? 'learn' : 'play');
+
+      try {
+        localStorage.removeItem(QUIZ_AUTOSAVE_KEY);
+      } catch {
+        // Ignore
+      }
+    },
+    [quizCustomDecks]
+  );
+
+  const handleQuizAnswer = useCallback(
+    (chosenIndex: number | null, timeSpentSec: number) => {
+      if (quizStudyGame || quizState.phase !== 'answering') return;
+      const { nextState, nextHistory, isCorrect } = submitQuizAnswer({
+        state: quizState,
+        history: quizHistory,
+        chosenIndex,
+        timeSpentSec,
+      });
+      if (isCorrect) {
+        chessAudio.playHandWin();
+      } else {
+        chessAudio.playCapture();
+      }
+      setQuizState(nextState);
+      setQuizHistory(nextHistory);
+      persistQuizGame({
+        id: quizGameId,
+        nextState,
+        nextHistory,
+        isNewDoc: !quizSavedInCloud,
+      }).catch(() => {});
+    },
+    [quizStudyGame, quizState, quizHistory, persistQuizGame, quizGameId, quizSavedInCloud]
+  );
+
+  const handleQuizNext = useCallback(() => {
+    if (quizStudyGame || quizState.phase !== 'feedback') return;
+    const nextState = advanceQuizQuestion(quizState);
+    if (nextState.phase === 'completed') {
+      const acc = computeQuizAccuracy(quizHistory);
+      chessAudio.playGameEnd(acc >= 50);
+    } else {
+      chessAudio.playMove();
+    }
+    setQuizState(nextState);
+    persistQuizGame({
+      id: quizGameId,
+      nextState,
+      nextHistory: quizHistory,
+      isNewDoc: !quizSavedInCloud,
+    }).catch(() => {});
+  }, [quizStudyGame, quizState, quizHistory, persistQuizGame, quizGameId, quizSavedInCloud]);
+
+  const handleQuizHint = useCallback(() => {
+    if (quizStudyGame || quizState.phase !== 'answering') return;
+    chessAudio.playCheck();
+    setQuizState((prev) => revealQuizHint5050(prev));
+  }, [quizStudyGame, quizState.phase]);
+
+  const handleCreateQuizCustomDeck = useCallback((deck: CustomQuizDeck) => {
+    setQuizCustomDecks((prev) => {
+      const updated = [deck, ...prev.filter((d) => d.id !== deck.id)].slice(0, 20);
+      try {
+        localStorage.setItem(QUIZ_CUSTOM_DECKS_KEY, JSON.stringify(updated));
+      } catch {
+        // Ignore quota errors
+      }
+      return updated;
+    });
+    showToast(`Quiz "${deck.title}" criado (${deck.questions.length} perguntas)!`);
+  }, [showToast]);
+
+  const handleDeleteQuizCustomDeck = useCallback((deckId: string) => {
+    setQuizCustomDecks((prev) => {
+      const updated = prev.filter((d) => d.id !== deckId);
+      try {
+        localStorage.setItem(QUIZ_CUSTOM_DECKS_KEY, JSON.stringify(updated));
+      } catch {
+        // Ignore quota errors
+      }
+      return updated;
+    });
+  }, []);
+
+  const quizCurrentHistory = quizStudyGame ? quizStudyGame.history : quizHistory;
+  const quizLastStep = quizStudyGame
+    ? quizStudyIndex > 0
+      ? quizStudyGame.history[quizStudyIndex - 1] || null
+      : null
+    : quizHistory[quizHistory.length - 1] || null;
+  const quizAccuracy = quizStudyGame
+    ? quizStudyGame.accuracy
+    : computeQuizAccuracy(quizHistory);
+  const quizActiveStudyStep = quizStudyGame
+    ? quizStudyGame.history[Math.max(0, Math.min(quizStudyGame.history.length - 1, quizStudyIndex - 1))] || null
+    : null;
+
   return (
     <ErrorBoundary>
       <div className="w-full min-h-[100dvh] lg:h-[100dvh] bg-[#0e1014] flex flex-col select-none">
@@ -2506,6 +2812,18 @@ export default function App() {
           onSelectGame={handleSelectGame}
           onSelectTab={(tab) => {
             setTopTab(tab);
+            if (activeGame === 'quiz') {
+              if (tab === 'matches') {
+                setQuizDrawerTab('history');
+                setQuizDrawerOpen(true);
+              } else if (tab === 'learn') {
+                setQuizDrawerTab('lessons');
+                setQuizDrawerOpen(true);
+              } else {
+                setQuizDrawerOpen(false);
+              }
+              return;
+            }
             if (activeGame === 'gamao') {
               if (tab === 'matches') {
                 setGamaoDrawerTab('history');
@@ -2601,24 +2919,24 @@ export default function App() {
           </div>
         )}
 
-        {/* Mobile Quick Switcher between Início, Xadrez, Truco & Gamão (shown inside a game) */}
+        {/* Mobile Quick Switcher between Início, Xadrez, Truco, Gamão & Quiz (shown inside a game) */}
         {activeGame !== 'home' && (
           <div className="md:hidden w-full max-w-[min(96vw,540px)] mx-auto px-2.5 pt-2">
-            <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#14171d] border border-white/10">
+            <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#14171d] border border-white/10">
               <button
                 type="button"
                 onClick={() => {
                   handleSelectGame('home');
                   setTopTab('play');
                 }}
-                className="min-h-[38px] rounded-lg text-xs font-medium text-[#a8a49c] hover:text-[#f3f1ec] transition-colors cursor-pointer"
+                className="min-h-[38px] rounded-lg text-[11px] font-medium text-[#a8a49c] hover:text-[#f3f1ec] transition-colors cursor-pointer"
               >
                 Início
               </button>
               <button
                 type="button"
                 onClick={() => handleSelectGame('chess')}
-                className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                className={`min-h-[38px] rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
                   activeGame === 'chess'
                     ? 'bg-[#c89d54] text-[#0e1014]'
                     : 'text-[#a8a49c] hover:text-[#f3f1ec]'
@@ -2629,7 +2947,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleSelectGame('truco')}
-                className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                className={`min-h-[38px] rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
                   activeGame === 'truco'
                     ? 'bg-[#c89d54] text-[#0e1014]'
                     : 'text-[#a8a49c] hover:text-[#f3f1ec]'
@@ -2640,7 +2958,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleSelectGame('gamao')}
-                className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                className={`min-h-[38px] rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
                   activeGame === 'gamao'
                     ? 'bg-[#c89d54] text-[#0e1014]'
                     : 'text-[#a8a49c] hover:text-[#f3f1ec]'
@@ -2648,11 +2966,22 @@ export default function App() {
               >
                 Gamão
               </button>
+              <button
+                type="button"
+                onClick={() => handleSelectGame('quiz')}
+                className={`min-h-[38px] rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                  activeGame === 'quiz'
+                    ? 'bg-[#c89d54] text-[#0e1014]'
+                    : 'text-[#a8a49c] hover:text-[#f3f1ec]'
+                }`}
+              >
+                Quiz
+              </button>
             </div>
           </div>
         )}
 
-        {/* Main Responsive Workspace: Home Hub, Xadrez, Truco OR Gamão */}
+        {/* Main Responsive Workspace: Home Hub, Xadrez, Truco, Gamão OR Quiz */}
         {activeGame === 'home' ? (
           <HomeHub
             userId={user?.uid}
@@ -2668,12 +2997,19 @@ export default function App() {
             gamaoPipBlack={getPipCount(gamaoState, 'b')}
             gamaoIsOver={Boolean(gamaoState.winner)}
             gamaoHistoryCount={gamaoHistory.length}
+            quizThemeLabel={quizState.themeLabel}
+            quizCurrentIndex={quizState.currentIndex}
+            quizTotalQuestions={quizState.questions.length}
+            quizScore={quizState.scoreP1 + quizState.scoreP2}
+            quizIsOver={quizState.phase === 'completed'}
+            quizHistoryCount={quizHistory.length}
             chessOnlineMatches={onlineMatches}
             trucoOnlineMatches={trucoOnlineMatches}
             gamaoOnlineMatches={gamaoOnlineMatches}
             chessSavedCount={cloudGames.length}
             trucoSavedCount={trucoCloudGames.length}
             gamaoSavedCount={gamaoCloudGames.length}
+            quizSavedCount={quizCloudGames.length}
             onPlayChess={() => {
               handleSelectGame('chess');
               setTopTab('play');
@@ -2737,6 +3073,31 @@ export default function App() {
               handleSelectGame('gamao');
               setGamaoDrawerTab('history');
               setGamaoDrawerOpen(true);
+              setTopTab('matches');
+            }}
+            onPlayQuiz={() => {
+              handleSelectGame('quiz');
+              setQuizStudyGame(null);
+              const hasOngoing = quizHistory.length > 0 && quizState.phase !== 'completed';
+              setQuizSetupOpen(!hasOngoing);
+              setTopTab(quizState.mode === 'learning' ? 'learn' : 'play');
+            }}
+            onLearnQuiz={() => {
+              handleSelectGame('quiz');
+              setQuizDrawerTab('lessons');
+              setQuizDrawerOpen(true);
+              setTopTab('learn');
+            }}
+            onNewQuiz={() => {
+              handleSelectGame('quiz');
+              setQuizStudyGame(null);
+              setQuizSetupOpen(true);
+              setTopTab('play');
+            }}
+            onHistoryQuiz={() => {
+              handleSelectGame('quiz');
+              setQuizDrawerTab('history');
+              setQuizDrawerOpen(true);
               setTopTab('matches');
             }}
             onOpenChessOnlineMatch={(m) => {
@@ -3033,7 +3394,7 @@ export default function App() {
             />
           </aside>
         </main>
-        ) : (
+        ) : activeGame === 'gamao' ? (
         <main className="flex-1 w-full max-w-6xl mx-auto px-2.5 sm:px-5 pt-2 pb-20 lg:pb-4 lg:py-4 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_370px] gap-3 lg:gap-7 items-center lg:items-start lg:overflow-y-auto">
           <section className="w-full max-w-[min(96vw,580px)] lg:max-w-[660px] mx-auto flex flex-col items-center">
             <GamaoBoard2D
@@ -3134,6 +3495,72 @@ export default function App() {
               onOpenLessons={() => {
                 setGamaoDrawerTab('lessons');
                 setGamaoDrawerOpen(true);
+              }}
+            />
+          </aside>
+        </main>
+        ) : (
+        <main className="flex-1 w-full max-w-6xl mx-auto px-2.5 sm:px-5 pt-2 pb-20 lg:pb-4 lg:py-4 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_370px] gap-3 lg:gap-7 items-start lg:overflow-y-auto">
+          <section className="w-full max-w-[min(96vw,700px)] lg:max-w-none mx-auto">
+            <QuizBoard2D
+              state={quizState}
+              history={quizHistory}
+              setupOpen={quizSetupOpen}
+              onOpenSetup={() => {
+                setQuizStudyGame(null);
+                setQuizSetupOpen(true);
+              }}
+              onCloseSetup={() => setQuizSetupOpen(false)}
+              onStartQuiz={handleStartQuiz}
+              onAnswer={handleQuizAnswer}
+              onNextQuestion={handleQuizNext}
+              onUseHint={handleQuizHint}
+              onReplaySameTheme={() => handleStartQuiz(quizLastStartParams)}
+              onOpenReviewDrawer={() => {
+                setQuizDrawerTab('study');
+                setQuizDrawerOpen(true);
+              }}
+              customDecks={quizCustomDecks}
+              onCreateCustomDeck={handleCreateQuizCustomDeck}
+              onDeleteCustomDeck={handleDeleteQuizCustomDeck}
+              isStudying={Boolean(quizStudyGame)}
+              studyStep={quizActiveStudyStep}
+              onExitStudy={() => setQuizStudyGame(null)}
+            />
+          </section>
+
+          <aside className="w-full max-w-[min(96vw,700px)] lg:max-w-none mx-auto">
+            <QuizCoachBar
+              mode={quizState.mode}
+              themeLabel={quizState.themeLabel}
+              currentIndex={quizState.currentIndex}
+              totalQuestions={quizState.questions.length}
+              scoreP1={quizState.scoreP1}
+              scoreP2={quizState.scoreP2}
+              streak={quizState.streak}
+              bestStreak={quizState.bestStreak}
+              accuracy={quizAccuracy}
+              isCompleted={quizState.phase === 'completed'}
+              lastStep={quizLastStep}
+              isStudying={Boolean(quizStudyGame)}
+              studyTitle={quizStudyGame?.title || ''}
+              studyIndex={quizStudyIndex}
+              studyTotal={quizStudyGame?.history.length || 0}
+              onStudyStep={(idx) => setQuizStudyIndex(idx)}
+              onExitStudy={() => setQuizStudyGame(null)}
+              soundEnabled={soundEnabled}
+              onToggleSound={handleToggleSound}
+              onOpenThemes={() => {
+                setQuizStudyGame(null);
+                setQuizSetupOpen(true);
+              }}
+              onOpenDetails={() => {
+                setQuizDrawerTab('study');
+                setQuizDrawerOpen(true);
+              }}
+              onOpenLessons={() => {
+                setQuizDrawerTab('lessons');
+                setQuizDrawerOpen(true);
               }}
             />
           </aside>
@@ -3454,6 +3881,70 @@ export default function App() {
           }}
           onCopyInviteLink={handleCopyGamaoInviteLink}
           inviteCopied={gamaoInviteCopied}
+        />
+
+        {/* Slide-Over Drawer / Mobile Bottom Sheet (Quiz Temático) */}
+        <QuizDrawer
+          open={quizDrawerOpen}
+          activeSubTab={quizDrawerTab}
+          onChangeSubTab={setQuizDrawerTab}
+          onClose={() => {
+            setQuizDrawerOpen(false);
+            setTopTab(quizState.mode === 'learning' ? 'learn' : 'play');
+          }}
+          user={user}
+          onSignIn={() => {
+            signInWithGoogle().catch((err) => {
+              showToast(err instanceof Error ? err.message : 'Falha ao entrar com Google.');
+            });
+          }}
+          onStartQuiz={handleStartQuiz}
+          onOpenThemeSetup={() => {
+            setQuizStudyGame(null);
+            setQuizSetupOpen(true);
+          }}
+          cloudGames={quizCloudGames}
+          onResumeCloudGame={(g) => {
+            quizCompletedSavedRef.current = g.status === 'completed';
+            setQuizStudyGame(null);
+            setQuizGameId(g.id);
+            setQuizSavedInCloud(true);
+            setQuizState(g.gameState);
+            setQuizHistory(g.history || []);
+            setQuizSetupOpen(false);
+            showToast(`Quiz "${g.themeLabel}" restaurado da nuvem!`);
+          }}
+          onStudyCloudGame={(g) => {
+            setQuizStudyGame({
+              title: g.themeLabel,
+              history: g.history || [],
+              accuracy: g.accuracy,
+            });
+            setQuizStudyIndex(g.history?.length || 0);
+            setQuizSetupOpen(false);
+          }}
+          onDeleteCloudGame={(id) => {
+            deleteCloudQuizGame(id).catch(() => {});
+          }}
+          currentHistory={quizCurrentHistory}
+          accuracy={quizAccuracy}
+          isStudying={Boolean(quizStudyGame)}
+          studyIndex={quizStudyIndex}
+          onStudyJump={(idx) => {
+            if (!quizStudyGame) {
+              setQuizStudyGame({
+                title: quizState.themeLabel,
+                history: quizHistory,
+                accuracy: computeQuizAccuracy(quizHistory),
+              });
+            }
+            setQuizStudyIndex(idx);
+            setQuizSetupOpen(false);
+          }}
+          onContinueFromStudy={() => {
+            setQuizStudyGame(null);
+            setQuizSetupOpen(true);
+          }}
         />
 
         {/* Pawn Promotion Modal */}

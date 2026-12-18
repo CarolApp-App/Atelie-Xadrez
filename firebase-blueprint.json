@@ -717,6 +717,104 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "QuizGame": {
+      "title": "QuizGame",
+      "description": "Cloud auto-saved Quiz session with custom theme selection and post-game review history.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "themeId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "themeLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["solo", "learning", "local"],
+          "maxLength": 24
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["beginner", "intermediate", "advanced", "master"],
+          "maxLength": 24
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed"],
+          "maxLength": 24
+        },
+        "result": {
+          "type": "string",
+          "enum": ["ongoing", "completed", "p1_win", "p2_win", "draw"],
+          "maxLength": 24
+        },
+        "resultReason": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "score": {
+          "type": "number"
+        },
+        "correctCount": {
+          "type": "number"
+        },
+        "totalQuestions": {
+          "type": "number"
+        },
+        "bestStreak": {
+          "type": "number"
+        },
+        "accuracy": {
+          "type": "number"
+        },
+        "gameState": {
+          "type": "object"
+        },
+        "history": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "themeId",
+        "themeLabel",
+        "mode",
+        "difficulty",
+        "status",
+        "result",
+        "resultReason",
+        "score",
+        "correctCount",
+        "totalQuestions",
+        "bestStreak",
+        "accuracy",
+        "gameState",
+        "history",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -747,6 +845,10 @@
     "/gamaoOnlineMatches/{matchId}": {
       "schema": { "$ref": "#/entities/GamaoOnlineMatch" },
       "description": "Real-time multiplayer Backgammon (Gamão) matches between friends."
+    },
+    "/quizGames/{gameId}": {
+      "schema": { "$ref": "#/entities/QuizGame" },
+      "description": "Auto-saved Quiz games and post-game study history."
     }
   }
 }

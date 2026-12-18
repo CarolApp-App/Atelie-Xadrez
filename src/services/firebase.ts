@@ -44,6 +44,7 @@ import type {
   GamaoGameState,
   GamaoOnlineMatchRecord,
 } from '../types/gamao';
+import type { QuizAnalyzedStep, QuizGameRecord } from '../types/quiz';
 import { createInitialTrucoGame } from './trucoEngine';
 import { createInitialGamaoGame, getPipCount } from './gamaoEngine';
 
@@ -1228,4 +1229,119 @@ export function subscribeUserGamaoOnlineMatches(
       handleFirestoreError(error, OperationType.LIST, path);
     }
   );
+}
+
+function sanitizeQuizHistory(history: QuizAnalyzedStep[]): QuizAnalyzedStep[] {
+  return history.slice(0, 50).map((h, idx) => ({
+    stepNumber: Number.isFinite(h.stepNumber) ? Math.round(h.stepNumber) : idx + 1,
+    questionId: clampStr(h.questionId || '', 64),
+    themeLabel: clampStr(h.themeLabel || 'Geral', 60),
+    prompt: clampStr(h.prompt || '', 300),
+    options: [
+      clampStr(h.options?.[0] || '', 160),
+      clampStr(h.options?.[1] || '', 160),
+      clampStr(h.options?.[2] || '', 160),
+      clampStr(h.options?.[3] || '', 160),
+    ],
+    correctIndex: Math.max(0, Math.min(3, Math.round(h.correctIndex || 0))),
+    chosenIndex:
+      typeof h.chosenIndex === 'number'
+        ? Math.max(0, Math.min(3, Math.round(h.chosenIndex)))
+        : null,
+    playerSlot: h.playerSlot === 2 ? 2 : 1,
+    isCorrect: Boolean(h.isCorrect),
+    usedHint: Boolean(h.usedHint),
+    timeSpentSec: Math.max(0, Math.min(600, Math.round(h.timeSpentSec || 0))),
+    pointsEarned: Math.max(0, Math.min(1000, Math.round(h.pointsEarned || 0))),
+    classification: h.classification || 'good',
+    explanation: clampStr(h.explanation || '', 420),
+  }));
+}
+
+export async function saveCloudQuizGame(
+  game: QuizGameRecord,
+  isNew: boolean
+): Promise<void> {
+  const path = `quizGames/${game.id}`;
+  const ref = doc(db, 'quizGames', game.id);
+
+  const sanitized: Record<string, unknown> = {
+    id: clampStr(game.id, BLUEPRINT_LIMITS.ID_MAX),
+    ownerId: clampStr(game.ownerId, BLUEPRINT_LIMITS.ID_MAX),
+    themeId: clampStr(game.themeId || 'aleatorio', 64) || 'aleatorio',
+    themeLabel: clampStr(game.themeLabel || 'Mix Geral', 80) || 'Mix Geral',
+    mode: game.mode,
+    difficulty: game.difficulty,
+    status: game.status,
+    result: game.result,
+    resultReason: clampStr(game.resultReason || '', BLUEPRINT_LIMITS.REASON_MAX),
+    score: Math.max(0, Math.min(50000, Math.round(game.score || 0))),
+    correctCount: Math.max(0, Math.min(50, Math.round(game.correctCount || 0))),
+    totalQuestions: Math.max(1, Math.min(50, Math.round(game.totalQuestions || 1))),
+    bestStreak: Math.max(0, Math.min(50, Math.round(game.bestStreak || 0))),
+    accuracy: Math.max(0, Math.min(100, Math.round(game.accuracy ?? 100))),
+    gameState: game.gameState,
+    history: sanitizeQuizHistory(game.history),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (isNew) {
+      sanitized.createdAt = serverTimestamp();
+      await setDoc(ref, sanitized);
+    } else {
+      await updateDoc(ref, {
+        status: sanitized.status,
+        result: sanitized.result,
+        resultReason: sanitized.resultReason,
+        score: sanitized.score,
+        correctCount: sanitized.correctCount,
+        bestStreak: sanitized.bestStreak,
+        accuracy: sanitized.accuracy,
+        gameState: sanitized.gameState,
+        history: sanitized.history,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeUserQuizGames(
+  uid: string,
+  onData: (games: QuizGameRecord[]) => void
+): Unsubscribe {
+  const path = 'quizGames';
+  const q = query(
+    collection(db, 'quizGames'),
+    where('ownerId', '==', uid),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: QuizGameRecord[] = snapshot.docs.map((d) => {
+        const data = d.data() as QuizGameRecord & { updatedAt?: { toMillis?: () => number } };
+        return {
+          ...data,
+          updatedAtMs: data.updatedAt?.toMillis ? data.updatedAt.toMillis() : Date.now(),
+        };
+      });
+      list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+      onData(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function deleteCloudQuizGame(gameId: string): Promise<void> {
+  const path = `quizGames/${gameId}`;
+  try {
+    await deleteDoc(doc(db, 'quizGames', gameId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
