@@ -4,6 +4,7 @@ import {
   BookOpen,
   Dices,
   GraduationCap,
+  Grid3X3,
   HelpCircle,
   History,
   SlidersHorizontal,
@@ -15,6 +16,7 @@ import chessCardImg from '../assets/images/game_card_chess.jpg';
 import trucoCardImg from '../assets/images/game_card_truco.jpg';
 import gamaoCardImg from '../assets/images/game_card_backgammon.jpg';
 import quizCardImg from '../assets/images/game_card_quiz.jpg';
+import sudokuCardImg from '../assets/images/game_card_sudoku.jpg';
 import type { OnlineMatchRecord } from '../types/chess';
 import type { TrucoOnlineMatchRecord } from '../types/truco';
 import type { GamaoOnlineMatchRecord } from '../types/gamao';
@@ -39,6 +41,10 @@ interface HomeHubProps {
   quizScore: number;
   quizIsOver: boolean;
   quizHistoryCount: number;
+  sudokuDifficultyLabel: string;
+  sudokuFilledCount: number;
+  sudokuIsOver: boolean;
+  sudokuHistoryCount: number;
   chessOnlineMatches: OnlineMatchRecord[];
   trucoOnlineMatches: TrucoOnlineMatchRecord[];
   gamaoOnlineMatches: GamaoOnlineMatchRecord[];
@@ -46,6 +52,7 @@ interface HomeHubProps {
   trucoSavedCount: number;
   gamaoSavedCount: number;
   quizSavedCount: number;
+  sudokuSavedCount: number;
   onPlayChess: () => void;
   onLearnChess: () => void;
   onNewChess: () => void;
@@ -62,6 +69,10 @@ interface HomeHubProps {
   onLearnQuiz: () => void;
   onNewQuiz: () => void;
   onHistoryQuiz: () => void;
+  onPlaySudoku: () => void;
+  onLearnSudoku: () => void;
+  onNewSudoku: () => void;
+  onHistorySudoku: () => void;
   onOpenChessOnlineMatch: (match: OnlineMatchRecord) => void;
   onOpenTrucoOnlineMatch: (match: TrucoOnlineMatchRecord) => void;
   onOpenGamaoOnlineMatch: (match: GamaoOnlineMatchRecord) => void;
@@ -88,6 +99,10 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   quizScore,
   quizIsOver,
   quizHistoryCount,
+  sudokuDifficultyLabel,
+  sudokuFilledCount,
+  sudokuIsOver,
+  sudokuHistoryCount,
   chessOnlineMatches,
   trucoOnlineMatches,
   gamaoOnlineMatches,
@@ -95,6 +110,7 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   trucoSavedCount,
   gamaoSavedCount,
   quizSavedCount,
+  sudokuSavedCount,
   onPlayChess,
   onLearnChess,
   onNewChess,
@@ -111,6 +127,10 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   onLearnQuiz,
   onNewQuiz,
   onHistoryQuiz,
+  onPlaySudoku,
+  onLearnSudoku,
+  onNewSudoku,
+  onHistorySudoku,
   onOpenChessOnlineMatch,
   onOpenTrucoOnlineMatch,
   onOpenGamaoOnlineMatch,
@@ -120,11 +140,13 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   const [trucoImgFailed, setTrucoImgFailed] = useState(false);
   const [gamaoImgFailed, setGamaoImgFailed] = useState(false);
   const [quizImgFailed, setQuizImgFailed] = useState(false);
+  const [sudokuImgFailed, setSudokuImgFailed] = useState(false);
 
   const hasOngoingChess = chessActiveMovesCount > 0 && !chessIsOver;
   const hasOngoingTruco = trucoHistoryCount > 0 && !trucoIsOver;
   const hasOngoingGamao = gamaoHistoryCount > 0 && !gamaoIsOver;
   const hasOngoingQuiz = quizHistoryCount > 0 && !quizIsOver;
+  const hasOngoingSudoku = sudokuHistoryCount > 0 && !sudokuIsOver;
 
   const activeChessRooms = chessOnlineMatches.filter((m) => m.status !== 'completed');
   const activeTrucoRooms = trucoOnlineMatches.filter((m) => m.status !== 'completed');
@@ -134,7 +156,7 @@ export const HomeHub: React.FC<HomeHubProps> = ({
 
   return (
     <main className="flex-1 w-full overflow-y-auto">
-      <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 lg:py-10 space-y-8 pb-16">
+      <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 lg:py-10 space-y-8 pb-16">
         {/* Editorial Intro Header */}
         <section className="max-w-2xl space-y-2.5">
           <div className="text-xs font-medium tracking-wide text-[#c89d54]">
@@ -147,15 +169,15 @@ export const HomeHub: React.FC<HomeHubProps> = ({
             Escolha sua mesa e jogue com inteligência.
           </h1>
           <p className="text-sm sm:text-[15px] text-[#a8a49c] leading-relaxed">
-            Xadrez, Truco Paulista, Gamão Clássico e Quiz Temático com modos de aprendizado passo a
-            passo, estudo pós-jogo, temas variados e salas online em tempo real.
+            Xadrez, Truco Paulista, Gamão Clássico, Quiz Temático e Sudoku com níveis de Amador a
+            Profissional, aprendizado passo a passo e estudo pós-jogo.
           </p>
         </section>
 
         {/* Primary Available Games Grid */}
         <section
           aria-label="Jogos disponíveis"
-          className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5 items-stretch"
+          className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 lg:gap-6 items-stretch"
         >
           {/* GAME CARD 1: XADREZ */}
           <article className="group bg-[#14171d] border border-white/10 hover:border-[#c89d54]/45 rounded-2xl overflow-hidden flex flex-col transition-colors duration-200 shadow-2xl">
@@ -521,6 +543,96 @@ export const HomeHub: React.FC<HomeHubProps> = ({
               </div>
             </div>
           </article>
+          {/* GAME CARD 5: SUDOKU */}
+          <article className="group bg-[#14171d] border border-white/10 hover:border-[#c89d54]/45 rounded-2xl overflow-hidden flex flex-col transition-colors duration-200 shadow-2xl">
+            <button
+              type="button"
+              onClick={onPlaySudoku}
+              className="relative w-full aspect-[16/9] overflow-hidden bg-[#1a1612] text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c89d54]"
+            >
+              {!sudokuImgFailed ? (
+                <img
+                  src={sudokuCardImg}
+                  alt="Tabuleiro artesanal de Sudoku em nogueira e maple com peças numéricas de latão e marfim"
+                  referrerPolicy="no-referrer"
+                  onError={() => setSudokuImgFailed(true)}
+                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                />
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#271f17] via-[#171a22] to-[#0e1014]">
+                  <Grid3X3 className="w-9 h-9 text-[#e5c482]" />
+                  <span className="text-xs text-[#d6d2c9] mt-1">Grade 9×9</span>
+                </div>
+              )}
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-gradient-to-t from-[#14171d] via-[#14171d]/30 to-transparent"
+              />
+              <div className="absolute bottom-3 left-5 right-5 flex items-end justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-medium text-[#e5c482]">
+                    Lógica · Amador a Profissional
+                  </div>
+                  <h2 className="font-display text-2xl font-semibold text-[#f3f1ec] leading-tight">
+                    Sudoku Clássico
+                  </h2>
+                </div>
+                {hasOngoingSudoku && (
+                  <span className="text-[11px] font-mono-tabular text-emerald-300 font-semibold whitespace-nowrap shrink-0">
+                    {sudokuDifficultyLabel} · {sudokuFilledCount}/81
+                  </span>
+                )}
+              </div>
+            </button>
+
+            <div className="p-5 flex-1 flex flex-col justify-between gap-5">
+              <div className="space-y-3">
+                <p className="text-xs sm:text-[13px] text-[#c7c3ba] leading-relaxed">
+                  Seis níveis de Amador até Profissional com solução única, notas a lápis,
+                  auto-notas, dicas que explicam a técnica e 5 passos guiados de ensino.
+                </p>
+                <div className="text-[11px] text-[#8f8c84] flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span>6 Níveis</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Modo Aprendizado</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Notas & Auto-notas</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Dicas Lógicas</span>
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-white/8 space-y-2.5">
+                <button
+                  type="button"
+                  onClick={onPlaySudoku}
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-[#c89d54] text-[#0e1014] text-xs sm:text-sm font-semibold hover:bg-[#d8ae66] active:scale-[0.99] transition-all flex items-center justify-between cursor-pointer"
+                >
+                  <span>{hasOngoingSudoku ? 'Continuar Sudoku' : 'Jogar Sudoku'}</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={onLearnSudoku}
+                    className="min-h-[42px] px-2.5 rounded-xl bg-[#1a1e26] border border-white/10 text-xs font-medium text-[#f3f1ec] hover:bg-white/10 flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                  >
+                    <GraduationCap className="w-3.5 h-3.5 text-[#c89d54]" />
+                    <span>Passos de Ensino</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onNewSudoku}
+                    className="min-h-[42px] px-2.5 rounded-xl bg-[#1a1e26] border border-white/10 text-xs font-medium text-[#f3f1ec] hover:bg-white/10 flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-[#c89d54]" />
+                    <span>Escolher Nível</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </article>
         </section>
 
         {/* Active Online Matches Strip (Shown whenever user has live rooms) */}
@@ -648,10 +760,10 @@ export const HomeHub: React.FC<HomeHubProps> = ({
           </section>
         )}
 
-        {/* Bottom 5-Column Utility Strip (Zero Dead Clicks) */}
+        {/* Bottom 6-Item Utility Strip (3x2 on desktop, Zero Dead Clicks) */}
         <section
           aria-label="Recursos e acesso rápido"
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 pt-2 border-t border-white/10"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 pt-2 border-t border-white/10"
         >
           <button
             type="button"
@@ -721,6 +833,24 @@ export const HomeHub: React.FC<HomeHubProps> = ({
                 {quizSavedCount > 0
                   ? `${quizSavedCount} rodada(s) salva(s) com explicações.`
                   : 'Reveja respostas e acertos por tema.'}
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={onHistorySudoku}
+            className="text-left p-4 rounded-2xl bg-[#14171d] border border-white/10 hover:border-white/25 transition-colors flex items-start gap-3 cursor-pointer"
+          >
+            <Grid3X3 className="w-4 h-4 text-[#c89d54] shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-[#f3f1ec]">
+                Histórico de Sudoku
+              </div>
+              <div className="text-[11px] text-[#9d9a92] mt-1 leading-relaxed">
+                {sudokuSavedCount > 0
+                  ? `${sudokuSavedCount} grade(s) salva(s) com análise lógica.`
+                  : 'Retome grades ou estude suas jogadas.'}
               </div>
             </div>
           </button>

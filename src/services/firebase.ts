@@ -45,6 +45,7 @@ import type {
   GamaoOnlineMatchRecord,
 } from '../types/gamao';
 import type { QuizAnalyzedStep, QuizGameRecord } from '../types/quiz';
+import type { SudokuAnalyzedMove, SudokuGameRecord } from '../types/sudoku';
 import { createInitialTrucoGame } from './trucoEngine';
 import { createInitialGamaoGame, getPipCount } from './gamaoEngine';
 
@@ -1341,6 +1342,145 @@ export async function deleteCloudQuizGame(gameId: string): Promise<void> {
   const path = `quizGames/${gameId}`;
   try {
     await deleteDoc(doc(db, 'quizGames', gameId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ============================================================================
+// Sudoku Cloud Save & History
+// ============================================================================
+
+function sanitizeSudokuHistory(history: SudokuAnalyzedMove[]): SudokuAnalyzedMove[] {
+  return history.slice(-300).map((h, idx) => ({
+    stepNumber: Number.isFinite(h.stepNumber) ? Math.round(h.stepNumber) : idx + 1,
+    cell: Math.max(0, Math.min(80, Math.round(h.cell || 0))),
+    row: Math.max(1, Math.min(9, Math.round(h.row || 1))),
+    col: Math.max(1, Math.min(9, Math.round(h.col || 1))),
+    prevValue: Math.max(0, Math.min(9, Math.round(h.prevValue || 0))),
+    newValue: Math.max(0, Math.min(9, Math.round(h.newValue || 0))),
+    isCorrect: Boolean(h.isCorrect),
+    usedHint: Boolean(h.usedHint),
+    technique: clampStr(h.technique || 'Preenchimento lógico', 60),
+    comment: clampStr(h.comment || '', 260),
+    classification: h.classification || 'good',
+    elapsedSec: Math.max(0, Math.min(86400, Math.round(h.elapsedSec || 0))),
+  }));
+}
+
+function sanitizeSudokuNotes(notes: Record<string, number[]>): Record<string, number[]> {
+  const out: Record<string, number[]> = {};
+  for (const [key, list] of Object.entries(notes || {})) {
+    const idx = Number(key);
+    if (!Number.isInteger(idx) || idx < 0 || idx > 80 || !Array.isArray(list)) continue;
+    const cleaned = Array.from(
+      new Set(list.filter((n) => Number.isInteger(n) && n >= 1 && n <= 9))
+    ).sort((a, b) => a - b);
+    if (cleaned.length > 0) {
+      out[String(idx)] = cleaned;
+    }
+  }
+  return out;
+}
+
+export async function saveCloudSudokuGame(
+  game: SudokuGameRecord,
+  isNew: boolean
+): Promise<void> {
+  const path = `sudokuGames/${game.id}`;
+  const ref = doc(db, 'sudokuGames', game.id);
+
+  const sanitizedState = {
+    ...game.gameState,
+    puzzle: clampStr(game.gameState.puzzle || '', 81),
+    solution: clampStr(game.gameState.solution || '', 81),
+    board: clampStr(game.gameState.board || '', 81),
+    notes: sanitizeSudokuNotes(game.gameState.notes),
+    mistakes: Math.max(0, Math.min(100, Math.round(game.gameState.mistakes || 0))),
+    maxMistakes: Math.max(0, Math.min(10, Math.round(game.gameState.maxMistakes || 0))),
+    hintsUsed: Math.max(0, Math.min(200, Math.round(game.gameState.hintsUsed || 0))),
+    elapsedSec: Math.max(0, Math.min(86400, Math.round(game.gameState.elapsedSec || 0))),
+    lastHintCell:
+      typeof game.gameState.lastHintCell === 'number'
+        ? Math.max(0, Math.min(80, Math.round(game.gameState.lastHintCell)))
+        : null,
+  };
+
+  const sanitized: Record<string, unknown> = {
+    id: clampStr(game.id, BLUEPRINT_LIMITS.ID_MAX),
+    ownerId: clampStr(game.ownerId, BLUEPRINT_LIMITS.ID_MAX),
+    mode: game.mode,
+    difficulty: game.difficulty,
+    status: game.status,
+    result: game.result,
+    resultReason: clampStr(game.resultReason || '', BLUEPRINT_LIMITS.REASON_MAX),
+    elapsedSec: Math.max(0, Math.min(86400, Math.round(game.elapsedSec || 0))),
+    mistakes: Math.max(0, Math.min(100, Math.round(game.mistakes || 0))),
+    hintsUsed: Math.max(0, Math.min(200, Math.round(game.hintsUsed || 0))),
+    filledCount: Math.max(0, Math.min(81, Math.round(game.filledCount || 0))),
+    accuracy: Math.max(0, Math.min(100, Math.round(game.accuracy ?? 100))),
+    gameState: sanitizedState,
+    history: sanitizeSudokuHistory(game.history),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (isNew) {
+      sanitized.createdAt = serverTimestamp();
+      await setDoc(ref, sanitized);
+    } else {
+      await updateDoc(ref, {
+        status: sanitized.status,
+        result: sanitized.result,
+        resultReason: sanitized.resultReason,
+        elapsedSec: sanitized.elapsedSec,
+        mistakes: sanitized.mistakes,
+        hintsUsed: sanitized.hintsUsed,
+        filledCount: sanitized.filledCount,
+        accuracy: sanitized.accuracy,
+        gameState: sanitized.gameState,
+        history: sanitized.history,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeUserSudokuGames(
+  uid: string,
+  onData: (games: SudokuGameRecord[]) => void
+): Unsubscribe {
+  const path = 'sudokuGames';
+  const q = query(
+    collection(db, 'sudokuGames'),
+    where('ownerId', '==', uid),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: SudokuGameRecord[] = snapshot.docs.map((d) => {
+        const data = d.data() as SudokuGameRecord & { updatedAt?: { toMillis?: () => number } };
+        return {
+          ...data,
+          updatedAtMs: data.updatedAt?.toMillis ? data.updatedAt.toMillis() : Date.now(),
+        };
+      });
+      list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+      onData(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function deleteCloudSudokuGame(gameId: string): Promise<void> {
+  const path = `sudokuGames/${gameId}`;
+  try {
+    await deleteDoc(doc(db, 'sudokuGames', gameId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

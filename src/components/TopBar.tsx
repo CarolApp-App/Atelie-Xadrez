@@ -7,11 +7,11 @@ import { PWAInstallButton } from './AndroidAppModal';
 interface TopBarProps {
   user: User | null;
   authReady: boolean;
-  activeGame: 'home' | 'chess' | 'truco' | 'gamao' | 'quiz';
+  activeGame: 'home' | 'chess' | 'truco' | 'gamao' | 'quiz' | 'sudoku';
   activeTab: 'play' | 'matches' | 'learn';
   notifications: TurnNotificationItem[];
   browserNotifPermission: NotificationPermission | 'unsupported';
-  onSelectGame: (game: 'home' | 'chess' | 'truco' | 'gamao' | 'quiz') => void;
+  onSelectGame: (game: 'home' | 'chess' | 'truco' | 'gamao' | 'quiz' | 'sudoku') => void;
   onSelectTab: (tab: 'play' | 'matches' | 'learn') => void;
   onSignIn: () => void;
   onSignOut: () => void;
@@ -56,7 +56,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       </button>
 
       {/* Zone 2: Concise navigation links (single-line items) */}
-      <nav className="hidden md:flex items-center gap-4 lg:gap-6 text-sm font-medium">
+      <nav className="hidden md:flex items-center gap-3.5 lg:gap-5 text-sm font-medium">
         <button
           type="button"
           onClick={() => {
@@ -134,6 +134,22 @@ export const TopBar: React.FC<TopBarProps> = ({
           }`}
         >
           Quiz
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onSelectGame('sudoku');
+            onSelectTab('play');
+          }}
+          className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
+            activeGame === 'sudoku' && activeTab === 'play'
+              ? 'text-[#f3f1ec] border-[#c89d54]'
+              : activeGame === 'sudoku'
+                ? 'text-[#e5c482] border-transparent hover:text-[#f3f1ec]'
+                : 'text-[#9d9a92] border-transparent hover:text-[#f3f1ec]'
+          }`}
+        >
+          Sudoku
         </button>
         <button
           type="button"

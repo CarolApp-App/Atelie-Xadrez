@@ -21,6 +21,9 @@ import { GamaoDrawer } from './components/GamaoDrawer';
 import { QuizBoard2D } from './components/QuizBoard2D';
 import { QuizCoachBar } from './components/QuizCoachBar';
 import { QuizDrawer } from './components/QuizDrawer';
+import { SudokuBoard2D } from './components/SudokuBoard2D';
+import { SudokuCoachBar } from './components/SudokuCoachBar';
+import { SudokuDrawer } from './components/SudokuDrawer';
 import { chessAudio } from './services/audio';
 import {
   computeAccuracyFromMoves,
@@ -38,6 +41,7 @@ import {
   deleteCloudGamaoGame,
   deleteCloudGame,
   deleteCloudQuizGame,
+  deleteCloudSudokuGame,
   deleteCloudTrucoGame,
   ensureUserProfile,
   findAndJoinGamaoMatchByCode,
@@ -48,6 +52,7 @@ import {
   saveCloudGamaoGame,
   saveCloudGame,
   saveCloudQuizGame,
+  saveCloudSudokuGame,
   saveCloudTrucoGame,
   signInWithGoogle,
   signOutUser,
@@ -62,6 +67,7 @@ import {
   subscribeUserGames,
   subscribeUserOnlineMatches,
   subscribeUserQuizGames,
+  subscribeUserSudokuGames,
   subscribeUserTrucoGames,
   subscribeUserTrucoOnlineMatches,
   updateOnlineMatchOutcome,
@@ -103,6 +109,20 @@ import {
   revealQuizHint5050,
   submitQuizAnswer,
 } from './services/quizEngine';
+import {
+  boardArrayToString,
+  boardStringToArray,
+  buildAllAutoNotes,
+  computeSudokuAccuracy,
+  countFilledCells,
+  createInitialSudokuGame,
+  evaluateSudokuMove,
+  findSmartHint,
+  formatSudokuTime,
+  getDifficultyMeta,
+  isSudokuSolved,
+  removePeerNotes,
+} from './services/sudokuEngine';
 import type {
   AnalyzedMove,
   BoardTheme,
@@ -140,6 +160,14 @@ import type {
   QuizMode,
   QuizThemeId,
 } from './types/quiz';
+import type {
+  SudokuAnalyzedMove,
+  SudokuDifficulty,
+  SudokuGameRecord,
+  SudokuGameState,
+  SudokuHint,
+  SudokuMode,
+} from './types/sudoku';
 
 const INITIAL_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const LOCAL_AUTOSAVE_KEY = 'atelier_xadrez_autosave_v1';
@@ -147,6 +175,7 @@ const TRUCO_AUTOSAVE_KEY = 'atelier_truco_autosave_v1';
 const GAMAO_AUTOSAVE_KEY = 'atelier_gamao_autosave_v1';
 const QUIZ_AUTOSAVE_KEY = 'atelier_quiz_autosave_v1';
 const QUIZ_CUSTOM_DECKS_KEY = 'atelier_quiz_custom_decks_v1';
+const SUDOKU_AUTOSAVE_KEY = 'atelier_sudoku_autosave_v1';
 const ACTIVE_GAME_STORAGE_KEY = 'atelier_active_game_v1';
 
 function createTrucoGameId(): string {
@@ -159,6 +188,10 @@ function createGamaoGameId(): string {
 
 function createQuizGameId(): string {
   return `quiz_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function createSudokuGameId(): string {
+  return `sudoku_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
 const PIECE_WEIGHTS: Record<PieceType, number> = {
@@ -270,7 +303,7 @@ export default function App() {
   const [onlineMatches, setOnlineMatches] = useState<OnlineMatchRecord[]>([]);
 
   // UI & Visual Settings
-  const [activeGame, setActiveGame] = useState<'home' | 'chess' | 'truco' | 'gamao' | 'quiz'>(() => {
+  const [activeGame, setActiveGame] = useState<'home' | 'chess' | 'truco' | 'gamao' | 'quiz' | 'sudoku'>(() => {
     if (typeof window === 'undefined') return 'home';
     const params = new URLSearchParams(window.location.search);
     if (params.get('gamao')) return 'gamao';
@@ -398,6 +431,31 @@ export default function App() {
   const [quizStudyIndex, setQuizStudyIndex] = useState(0);
   const quizCompletedSavedRef = useRef(false);
 
+  // Sudoku State
+  const [sudokuGameId, setSudokuGameId] = useState<string>(() => createSudokuGameId());
+  const [sudokuSavedInCloud, setSudokuSavedInCloud] = useState(false);
+  const [sudokuState, setSudokuState] = useState<SudokuGameState>(() =>
+    createInitialSudokuGame('amateur', 'learning')
+  );
+  const [sudokuHistory, setSudokuHistory] = useState<SudokuAnalyzedMove[]>([]);
+  const [sudokuUndoStack, setSudokuUndoStack] = useState<
+    Array<{ state: SudokuGameState; historyLen: number }>
+  >([]);
+  const [sudokuSelectedCell, setSudokuSelectedCell] = useState<number | null>(null);
+  const [sudokuNotesMode, setSudokuNotesMode] = useState(false);
+  const [sudokuPaused, setSudokuPaused] = useState(false);
+  const [sudokuActiveHint, setSudokuActiveHint] = useState<SudokuHint | null>(null);
+  const [sudokuCloudGames, setSudokuCloudGames] = useState<SudokuGameRecord[]>([]);
+  const [sudokuDrawerOpen, setSudokuDrawerOpen] = useState(false);
+  const [sudokuDrawerTab, setSudokuDrawerTab] = useState<'new' | 'lessons' | 'history' | 'study'>('new');
+  const [sudokuStudyGame, setSudokuStudyGame] = useState<{
+    title: string;
+    history: SudokuAnalyzedMove[];
+    accuracy: number;
+  } | null>(null);
+  const [sudokuStudyIndex, setSudokuStudyIndex] = useState(0);
+  const sudokuCompletedSavedRef = useRef(false);
+
   // Active Game State
   const [gameId, setGameId] = useState<string>(() => createGameId());
   const [isSavedInCloud, setIsSavedInCloud] = useState(false);
@@ -469,7 +527,7 @@ export default function App() {
   const trucoMyTurnRef = useRef(false);
   const gamaoMyTurnRef = useRef(false);
 
-  const handleSelectGame = useCallback((game: 'home' | 'chess' | 'truco' | 'gamao' | 'quiz') => {
+  const handleSelectGame = useCallback((game: 'home' | 'chess' | 'truco' | 'gamao' | 'quiz' | 'sudoku') => {
     setActiveGame(game);
     try {
       localStorage.setItem(ACTIVE_GAME_STORAGE_KEY, game);
@@ -601,6 +659,34 @@ export default function App() {
     } catch {
       // Ignore corrupted local Quiz custom decks
     }
+
+    try {
+      const rawSudoku = localStorage.getItem(SUDOKU_AUTOSAVE_KEY);
+      if (rawSudoku) {
+        const savedSudoku = JSON.parse(rawSudoku) as SudokuGameRecord;
+        if (
+          savedSudoku &&
+          savedSudoku.gameState &&
+          typeof savedSudoku.gameState.puzzle === 'string' &&
+          savedSudoku.gameState.puzzle.length === 81 &&
+          typeof savedSudoku.gameState.solution === 'string' &&
+          savedSudoku.gameState.solution.length === 81 &&
+          typeof savedSudoku.gameState.board === 'string' &&
+          savedSudoku.gameState.board.length === 81 &&
+          savedSudoku.status === 'active'
+        ) {
+          setSudokuGameId(savedSudoku.id || createSudokuGameId());
+          setSudokuState({
+            ...savedSudoku.gameState,
+            notes: savedSudoku.gameState.notes || {},
+            status: savedSudoku.gameState.status === 'active' ? 'active' : 'active',
+          });
+          setSudokuHistory(Array.isArray(savedSudoku.history) ? savedSudoku.history : []);
+        }
+      }
+    } catch {
+      // Ignore corrupted local Sudoku autosave
+    }
   }, []);
 
   // Firebase Auth Listener
@@ -634,6 +720,7 @@ export default function App() {
       setGamaoCloudGames([]);
       setGamaoOnlineMatches([]);
       setQuizCloudGames([]);
+      setSudokuCloudGames([]);
       return;
     }
 
@@ -807,6 +894,10 @@ export default function App() {
       setQuizCloudGames(games);
     });
 
+    const unsubSudokuGames = subscribeUserSudokuGames(user.uid, (games) => {
+      setSudokuCloudGames(games);
+    });
+
     return () => {
       unsubGames();
       unsubOnline();
@@ -815,6 +906,7 @@ export default function App() {
       unsubGamaoGames();
       unsubGamaoOnline();
       unsubQuizGames();
+      unsubSudokuGames();
     };
   }, [user, showToast]);
 
@@ -2798,6 +2890,354 @@ export default function App() {
     ? quizStudyGame.history[Math.max(0, Math.min(quizStudyGame.history.length - 1, quizStudyIndex - 1))] || null
     : null;
 
+  // ============================================================================
+  // Sudoku Clássico Timer, Persistence & Handlers
+  // ============================================================================
+
+  useEffect(() => {
+    if (
+      activeGame !== 'sudoku' ||
+      sudokuPaused ||
+      sudokuStudyGame ||
+      sudokuState.status !== 'active'
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setSudokuState((prev) => {
+        if (prev.status !== 'active') return prev;
+        return { ...prev, elapsedSec: prev.elapsedSec + 1 };
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [activeGame, sudokuPaused, sudokuStudyGame, sudokuState.status]);
+
+  const persistSudokuGame = useCallback(
+    async (params: {
+      id: string;
+      nextState: SudokuGameState;
+      nextHistory: SudokuAnalyzedMove[];
+      isNewDoc: boolean;
+    }) => {
+      const accuracy = computeSudokuAccuracy(params.nextHistory);
+      const isOver = params.nextState.status !== 'active';
+      const status: 'active' | 'completed' = isOver ? 'completed' : 'active';
+      const result: 'ongoing' | 'win' | 'loss' =
+        params.nextState.status === 'completed'
+          ? 'win'
+          : params.nextState.status === 'failed'
+            ? 'loss'
+            : 'ongoing';
+      const diffMeta = getDifficultyMeta(params.nextState.difficulty);
+      const filled = countFilledCells(params.nextState.board);
+      const resultReason =
+        params.nextState.status === 'completed'
+          ? `Concluído (${diffMeta.label}) em ${formatSudokuTime(params.nextState.elapsedSec)} · ${accuracy}% precisão`
+          : params.nextState.status === 'failed'
+            ? `Limite de erros atingido (${params.nextState.mistakes}/${params.nextState.maxMistakes})`
+            : '';
+
+      const record: SudokuGameRecord = {
+        id: params.id,
+        ownerId: user?.uid || 'local_guest',
+        mode: params.nextState.mode,
+        difficulty: params.nextState.difficulty,
+        status,
+        result,
+        resultReason,
+        elapsedSec: params.nextState.elapsedSec,
+        mistakes: params.nextState.mistakes,
+        hintsUsed: params.nextState.hintsUsed,
+        filledCount: filled,
+        accuracy,
+        gameState: params.nextState,
+        history: params.nextHistory,
+      };
+
+      try {
+        localStorage.setItem(SUDOKU_AUTOSAVE_KEY, JSON.stringify(record));
+      } catch {
+        // Ignore storage quota issues
+      }
+
+      if (user && !sudokuCompletedSavedRef.current) {
+        try {
+          await saveCloudSudokuGame(record, params.isNewDoc);
+          setSudokuSavedInCloud(true);
+          if (isOver) {
+            sudokuCompletedSavedRef.current = true;
+          }
+        } catch (err) {
+          console.error(err);
+        }
+      }
+    },
+    [user]
+  );
+
+  const handleStartSudoku = useCallback(
+    (params: { difficulty: SudokuDifficulty; mode: SudokuMode }) => {
+      const nextState = createInitialSudokuGame(params.difficulty, params.mode);
+      const newId = createSudokuGameId();
+      sudokuCompletedSavedRef.current = false;
+      setSudokuGameId(newId);
+      setSudokuSavedInCloud(false);
+      setSudokuState(nextState);
+      setSudokuHistory([]);
+      setSudokuUndoStack([]);
+      setSudokuSelectedCell(null);
+      setSudokuNotesMode(false);
+      setSudokuPaused(false);
+      setSudokuActiveHint(null);
+      setSudokuStudyGame(null);
+      setSudokuStudyIndex(0);
+      setSudokuDrawerOpen(false);
+      setTopTab(params.mode === 'learning' ? 'learn' : 'play');
+
+      try {
+        localStorage.removeItem(SUDOKU_AUTOSAVE_KEY);
+      } catch {
+        // Ignore
+      }
+      showToast(`Novo Sudoku · ${getDifficultyMeta(params.difficulty).label}`);
+    },
+    [showToast]
+  );
+
+  const commitSudokuDigit = useCallback(
+    (cell: number, digit: number, usedHint: boolean, techniqueOverride?: string) => {
+      if (sudokuStudyGame || sudokuPaused || sudokuState.status !== 'active') return;
+      if (sudokuState.puzzle[cell] !== '0') return;
+
+      const prevValue = sudokuState.board.charCodeAt(cell) - 48;
+      if (prevValue === digit) return;
+
+      const boardArr = boardStringToArray(sudokuState.board);
+      boardArr[cell] = digit;
+      const nextBoard = boardArrayToString(boardArr);
+      const expected = sudokuState.solution.charCodeAt(cell) - 48;
+      const isCorrect = digit === expected;
+
+      const move = evaluateSudokuMove({
+        boardBefore: sudokuState.board,
+        solution: sudokuState.solution,
+        cell,
+        prevValue,
+        newValue: digit,
+        usedHint,
+        elapsedSec: sudokuState.elapsedSec,
+        stepNumber: sudokuHistory.length + 1,
+        techniqueOverride,
+      });
+
+      const nextNotes = { ...sudokuState.notes };
+      delete nextNotes[String(cell)];
+      const cleanedNotes = isCorrect ? removePeerNotes(nextNotes, cell, digit) : nextNotes;
+
+      const nextMistakes = isCorrect ? sudokuState.mistakes : sudokuState.mistakes + 1;
+      const failed =
+        sudokuState.maxMistakes > 0 && nextMistakes >= sudokuState.maxMistakes;
+      const solved = !failed && isSudokuSolved(nextBoard, sudokuState.solution);
+
+      const nextStatus: 'active' | 'completed' | 'failed' = solved
+        ? 'completed'
+        : failed
+          ? 'failed'
+          : 'active';
+
+      const nextState: SudokuGameState = {
+        ...sudokuState,
+        board: nextBoard,
+        notes: cleanedNotes,
+        mistakes: nextMistakes,
+        hintsUsed: usedHint ? sudokuState.hintsUsed + 1 : sudokuState.hintsUsed,
+        status: nextStatus,
+        lastHintCell: usedHint ? cell : sudokuState.lastHintCell,
+      };
+      const nextHistory = [...sudokuHistory, move];
+
+      setSudokuUndoStack((prev) => [
+        ...prev.slice(-80),
+        { state: sudokuState, historyLen: sudokuHistory.length },
+      ]);
+      setSudokuState(nextState);
+      setSudokuHistory(nextHistory);
+      setSudokuActiveHint(null);
+
+      if (solved) {
+        chessAudio.playGameEnd(true);
+        showToast('Parabéns! Sudoku concluído!');
+      } else if (failed) {
+        chessAudio.playGameEnd(false);
+        showToast('Limite de erros atingido.');
+      } else if (!isCorrect) {
+        chessAudio.playCapture();
+      } else if (usedHint) {
+        chessAudio.playHandWin();
+      } else {
+        chessAudio.playMove();
+      }
+
+      persistSudokuGame({
+        id: sudokuGameId,
+        nextState,
+        nextHistory,
+        isNewDoc: !sudokuSavedInCloud,
+      }).catch(() => {});
+    },
+    [
+      sudokuStudyGame,
+      sudokuPaused,
+      sudokuState,
+      sudokuHistory,
+      sudokuGameId,
+      sudokuSavedInCloud,
+      persistSudokuGame,
+      showToast,
+    ]
+  );
+
+  const handleSudokuInputDigit = useCallback(
+    (digit: number) => {
+      if (
+        sudokuSelectedCell === null ||
+        sudokuStudyGame ||
+        sudokuPaused ||
+        sudokuState.status !== 'active'
+      ) {
+        return;
+      }
+      if (sudokuState.puzzle[sudokuSelectedCell] !== '0') return;
+
+      if (sudokuNotesMode) {
+        const key = String(sudokuSelectedCell);
+        const existing = sudokuState.notes[key] || [];
+        const hasDigit = existing.includes(digit);
+        const updatedVals = hasDigit
+          ? existing.filter((d) => d !== digit)
+          : [...existing, digit].sort((a, b) => a - b);
+        const nextNotes = { ...sudokuState.notes };
+        if (updatedVals.length > 0) nextNotes[key] = updatedVals;
+        else delete nextNotes[key];
+
+        chessAudio.playMove();
+        setSudokuState((prev) => ({ ...prev, notes: nextNotes }));
+        return;
+      }
+
+      commitSudokuDigit(sudokuSelectedCell, digit, false);
+    },
+    [
+      sudokuSelectedCell,
+      sudokuStudyGame,
+      sudokuPaused,
+      sudokuState,
+      sudokuNotesMode,
+      commitSudokuDigit,
+    ]
+  );
+
+  const handleSudokuErase = useCallback(() => {
+    if (
+      sudokuSelectedCell === null ||
+      sudokuStudyGame ||
+      sudokuPaused ||
+      sudokuState.status !== 'active'
+    ) {
+      return;
+    }
+    if (sudokuState.puzzle[sudokuSelectedCell] !== '0') return;
+
+    const key = String(sudokuSelectedCell);
+    const hasVal = sudokuState.board[sudokuSelectedCell] !== '0';
+    const hasNotes = Boolean(sudokuState.notes[key]?.length);
+    if (!hasVal && !hasNotes) return;
+
+    const boardArr = boardStringToArray(sudokuState.board);
+    boardArr[sudokuSelectedCell] = 0;
+    const nextNotes = { ...sudokuState.notes };
+    delete nextNotes[key];
+
+    const nextState: SudokuGameState = {
+      ...sudokuState,
+      board: boardArrayToString(boardArr),
+      notes: nextNotes,
+    };
+
+    setSudokuUndoStack((prev) => [
+      ...prev.slice(-80),
+      { state: sudokuState, historyLen: sudokuHistory.length },
+    ]);
+    setSudokuState(nextState);
+    setSudokuActiveHint(null);
+    chessAudio.playMove();
+  }, [sudokuSelectedCell, sudokuStudyGame, sudokuPaused, sudokuState, sudokuHistory.length]);
+
+  const handleSudokuUndo = useCallback(() => {
+    if (
+      sudokuStudyGame ||
+      sudokuPaused ||
+      sudokuState.status !== 'active' ||
+      sudokuUndoStack.length === 0
+    ) {
+      return;
+    }
+    const last = sudokuUndoStack[sudokuUndoStack.length - 1];
+    setSudokuUndoStack((prev) => prev.slice(0, -1));
+    setSudokuState({
+      ...last.state,
+      elapsedSec: sudokuState.elapsedSec,
+    });
+    setSudokuHistory((prev) => prev.slice(0, last.historyLen));
+    setSudokuActiveHint(null);
+    chessAudio.playMove();
+  }, [sudokuStudyGame, sudokuPaused, sudokuState.status, sudokuState.elapsedSec, sudokuUndoStack]);
+
+  const handleSudokuHint = useCallback(() => {
+    if (sudokuStudyGame || sudokuPaused || sudokuState.status !== 'active') return;
+    const hint = findSmartHint(sudokuState.board, sudokuState.solution, sudokuSelectedCell);
+    if (!hint) {
+      showToast('Todas as células já estão corretas!');
+      return;
+    }
+    setSudokuSelectedCell(hint.cell);
+    setSudokuActiveHint(hint);
+    chessAudio.playCheck();
+  }, [sudokuStudyGame, sudokuPaused, sudokuState, sudokuSelectedCell, showToast]);
+
+  const handleSudokuApplyHint = useCallback(() => {
+    if (!sudokuActiveHint) return;
+    commitSudokuDigit(
+      sudokuActiveHint.cell,
+      sudokuActiveHint.value,
+      true,
+      sudokuActiveHint.technique
+    );
+  }, [sudokuActiveHint, commitSudokuDigit]);
+
+  const handleSudokuAutoNotes = useCallback(() => {
+    if (sudokuStudyGame || sudokuPaused || sudokuState.status !== 'active') return;
+    const notes = buildAllAutoNotes(sudokuState.board);
+    setSudokuState((prev) => ({ ...prev, notes }));
+    chessAudio.playCheck();
+    showToast('Notas automáticas preenchidas!');
+  }, [sudokuStudyGame, sudokuPaused, sudokuState.board, sudokuState.status, showToast]);
+
+  const sudokuCurrentHistory = sudokuStudyGame ? sudokuStudyGame.history : sudokuHistory;
+  const sudokuLastMove = sudokuStudyGame
+    ? sudokuStudyIndex > 0
+      ? sudokuStudyGame.history[sudokuStudyIndex - 1] || null
+      : null
+    : sudokuHistory[sudokuHistory.length - 1] || null;
+  const sudokuAccuracy = sudokuStudyGame
+    ? sudokuStudyGame.accuracy
+    : computeSudokuAccuracy(sudokuHistory);
+  const sudokuActiveStudyMove = sudokuStudyGame
+    ? sudokuStudyGame.history[
+        Math.max(0, Math.min(sudokuStudyGame.history.length - 1, sudokuStudyIndex - 1))
+      ] || null
+    : null;
+
   return (
     <ErrorBoundary>
       <div className="w-full min-h-[100dvh] lg:h-[100dvh] bg-[#0e1014] flex flex-col select-none">
@@ -2812,6 +3252,18 @@ export default function App() {
           onSelectGame={handleSelectGame}
           onSelectTab={(tab) => {
             setTopTab(tab);
+            if (activeGame === 'sudoku') {
+              if (tab === 'matches') {
+                setSudokuDrawerTab('history');
+                setSudokuDrawerOpen(true);
+              } else if (tab === 'learn') {
+                setSudokuDrawerTab('lessons');
+                setSudokuDrawerOpen(true);
+              } else {
+                setSudokuDrawerOpen(false);
+              }
+              return;
+            }
             if (activeGame === 'quiz') {
               if (tab === 'matches') {
                 setQuizDrawerTab('history');
@@ -2919,24 +3371,24 @@ export default function App() {
           </div>
         )}
 
-        {/* Mobile Quick Switcher between Início, Xadrez, Truco, Gamão & Quiz (shown inside a game) */}
+        {/* Mobile Quick Switcher between Início, Xadrez, Truco, Gamão, Quiz & Sudoku (shown inside a game) */}
         {activeGame !== 'home' && (
           <div className="md:hidden w-full max-w-[min(96vw,540px)] mx-auto px-2.5 pt-2">
-            <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#14171d] border border-white/10">
+            <div className="grid grid-cols-6 gap-1 p-1 rounded-xl bg-[#14171d] border border-white/10">
               <button
                 type="button"
                 onClick={() => {
                   handleSelectGame('home');
                   setTopTab('play');
                 }}
-                className="min-h-[38px] rounded-lg text-[11px] font-medium text-[#a8a49c] hover:text-[#f3f1ec] transition-colors cursor-pointer"
+                className="min-h-[38px] rounded-lg text-[10px] font-medium text-[#a8a49c] hover:text-[#f3f1ec] transition-colors cursor-pointer"
               >
                 Início
               </button>
               <button
                 type="button"
                 onClick={() => handleSelectGame('chess')}
-                className={`min-h-[38px] rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                className={`min-h-[38px] rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
                   activeGame === 'chess'
                     ? 'bg-[#c89d54] text-[#0e1014]'
                     : 'text-[#a8a49c] hover:text-[#f3f1ec]'
@@ -2947,7 +3399,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleSelectGame('truco')}
-                className={`min-h-[38px] rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                className={`min-h-[38px] rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
                   activeGame === 'truco'
                     ? 'bg-[#c89d54] text-[#0e1014]'
                     : 'text-[#a8a49c] hover:text-[#f3f1ec]'
@@ -2958,7 +3410,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleSelectGame('gamao')}
-                className={`min-h-[38px] rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                className={`min-h-[38px] rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
                   activeGame === 'gamao'
                     ? 'bg-[#c89d54] text-[#0e1014]'
                     : 'text-[#a8a49c] hover:text-[#f3f1ec]'
@@ -2969,7 +3421,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleSelectGame('quiz')}
-                className={`min-h-[38px] rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                className={`min-h-[38px] rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
                   activeGame === 'quiz'
                     ? 'bg-[#c89d54] text-[#0e1014]'
                     : 'text-[#a8a49c] hover:text-[#f3f1ec]'
@@ -2977,11 +3429,22 @@ export default function App() {
               >
                 Quiz
               </button>
+              <button
+                type="button"
+                onClick={() => handleSelectGame('sudoku')}
+                className={`min-h-[38px] rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
+                  activeGame === 'sudoku'
+                    ? 'bg-[#c89d54] text-[#0e1014]'
+                    : 'text-[#a8a49c] hover:text-[#f3f1ec]'
+                }`}
+              >
+                Sudoku
+              </button>
             </div>
           </div>
         )}
 
-        {/* Main Responsive Workspace: Home Hub, Xadrez, Truco, Gamão OR Quiz */}
+        {/* Main Responsive Workspace: Home Hub, Xadrez, Truco, Gamão, Quiz OR Sudoku */}
         {activeGame === 'home' ? (
           <HomeHub
             userId={user?.uid}
@@ -3003,6 +3466,10 @@ export default function App() {
             quizScore={quizState.scoreP1 + quizState.scoreP2}
             quizIsOver={quizState.phase === 'completed'}
             quizHistoryCount={quizHistory.length}
+            sudokuDifficultyLabel={getDifficultyMeta(sudokuState.difficulty).label}
+            sudokuFilledCount={countFilledCells(sudokuState.board)}
+            sudokuIsOver={sudokuState.status !== 'active'}
+            sudokuHistoryCount={sudokuHistory.length}
             chessOnlineMatches={onlineMatches}
             trucoOnlineMatches={trucoOnlineMatches}
             gamaoOnlineMatches={gamaoOnlineMatches}
@@ -3010,6 +3477,7 @@ export default function App() {
             trucoSavedCount={trucoCloudGames.length}
             gamaoSavedCount={gamaoCloudGames.length}
             quizSavedCount={quizCloudGames.length}
+            sudokuSavedCount={sudokuCloudGames.length}
             onPlayChess={() => {
               handleSelectGame('chess');
               setTopTab('play');
@@ -3098,6 +3566,28 @@ export default function App() {
               handleSelectGame('quiz');
               setQuizDrawerTab('history');
               setQuizDrawerOpen(true);
+              setTopTab('matches');
+            }}
+            onPlaySudoku={() => {
+              handleSelectGame('sudoku');
+              setSudokuStudyGame(null);
+              setTopTab(sudokuState.mode === 'learning' ? 'learn' : 'play');
+            }}
+            onLearnSudoku={() => {
+              handleSelectGame('sudoku');
+              setSudokuDrawerTab('lessons');
+              setSudokuDrawerOpen(true);
+              setTopTab('learn');
+            }}
+            onNewSudoku={() => {
+              handleSelectGame('sudoku');
+              setSudokuDrawerTab('new');
+              setSudokuDrawerOpen(true);
+            }}
+            onHistorySudoku={() => {
+              handleSelectGame('sudoku');
+              setSudokuDrawerTab('history');
+              setSudokuDrawerOpen(true);
               setTopTab('matches');
             }}
             onOpenChessOnlineMatch={(m) => {
@@ -3499,7 +3989,7 @@ export default function App() {
             />
           </aside>
         </main>
-        ) : (
+        ) : activeGame === 'quiz' ? (
         <main className="flex-1 w-full max-w-6xl mx-auto px-2.5 sm:px-5 pt-2 pb-20 lg:pb-4 lg:py-4 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_370px] gap-3 lg:gap-7 items-start lg:overflow-y-auto">
           <section className="w-full max-w-[min(96vw,700px)] lg:max-w-none mx-auto">
             <QuizBoard2D
@@ -3561,6 +4051,95 @@ export default function App() {
               onOpenLessons={() => {
                 setQuizDrawerTab('lessons');
                 setQuizDrawerOpen(true);
+              }}
+            />
+          </aside>
+        </main>
+        ) : (
+        <main className="flex-1 w-full max-w-6xl mx-auto px-2.5 sm:px-5 pt-2 pb-20 lg:pb-4 lg:py-4 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_370px] gap-3 lg:gap-7 items-start lg:overflow-y-auto">
+          <section className="w-full max-w-[min(96vw,560px)] lg:max-w-[min(68vh,560px)] mx-auto">
+            <SudokuBoard2D
+              state={sudokuState}
+              selectedCell={sudokuSelectedCell}
+              onSelectCell={setSudokuSelectedCell}
+              notesMode={sudokuNotesMode}
+              onToggleNotesMode={() => setSudokuNotesMode((prev) => !prev)}
+              paused={sudokuPaused}
+              onTogglePause={() => setSudokuPaused((prev) => !prev)}
+              theme={theme}
+              activeHint={sudokuActiveHint}
+              canUndo={sudokuUndoStack.length > 0 && sudokuState.status === 'active'}
+              isStudying={Boolean(sudokuStudyGame)}
+              studyMove={sudokuActiveStudyMove}
+              onInputDigit={handleSudokuInputDigit}
+              onErase={handleSudokuErase}
+              onUndo={handleSudokuUndo}
+              onRequestHint={handleSudokuHint}
+              onFillAutoNotes={handleSudokuAutoNotes}
+              onOpenNewGame={() => {
+                setSudokuDrawerTab('new');
+                setSudokuDrawerOpen(true);
+              }}
+              onOpenReview={() => {
+                setSudokuDrawerTab('study');
+                setSudokuDrawerOpen(true);
+              }}
+              onReplaySameDifficulty={() =>
+                handleStartSudoku({
+                  difficulty: sudokuState.difficulty,
+                  mode: sudokuState.mode,
+                })
+              }
+              onStartNextDifficulty={(diff) =>
+                handleStartSudoku({
+                  difficulty: diff,
+                  mode: sudokuState.mode,
+                })
+              }
+              onExitStudy={() => setSudokuStudyGame(null)}
+            />
+          </section>
+
+          <aside className="w-full max-w-[min(96vw,560px)] lg:max-w-none mx-auto">
+            <SudokuCoachBar
+              mode={sudokuState.mode}
+              difficulty={sudokuState.difficulty}
+              filledCount={countFilledCells(sudokuState.board)}
+              mistakes={sudokuState.mistakes}
+              maxMistakes={sudokuState.maxMistakes}
+              hintsUsed={sudokuState.hintsUsed}
+              elapsedSec={sudokuState.elapsedSec}
+              accuracy={sudokuAccuracy}
+              status={sudokuState.status}
+              activeHint={sudokuActiveHint}
+              onApplyHint={handleSudokuApplyHint}
+              onDismissHint={() => setSudokuActiveHint(null)}
+              lastMove={sudokuLastMove}
+              isStudying={Boolean(sudokuStudyGame)}
+              studyTitle={sudokuStudyGame?.title || ''}
+              studyIndex={sudokuStudyIndex}
+              studyTotal={sudokuStudyGame?.history.length || 0}
+              onStudyStep={(idx) => setSudokuStudyIndex(idx)}
+              onExitStudy={() => setSudokuStudyGame(null)}
+              soundEnabled={soundEnabled}
+              onToggleSound={handleToggleSound}
+              onSelectQuickDifficulty={(diff) =>
+                handleStartSudoku({
+                  difficulty: diff,
+                  mode: sudokuState.mode,
+                })
+              }
+              onOpenNewGame={() => {
+                setSudokuDrawerTab('new');
+                setSudokuDrawerOpen(true);
+              }}
+              onOpenDetails={() => {
+                setSudokuDrawerTab('study');
+                setSudokuDrawerOpen(true);
+              }}
+              onOpenLessons={() => {
+                setSudokuDrawerTab('lessons');
+                setSudokuDrawerOpen(true);
               }}
             />
           </aside>
@@ -3944,6 +4523,73 @@ export default function App() {
           onContinueFromStudy={() => {
             setQuizStudyGame(null);
             setQuizSetupOpen(true);
+          }}
+        />
+
+        {/* Slide-Over Drawer / Mobile Bottom Sheet (Sudoku Clássico) */}
+        <SudokuDrawer
+          open={sudokuDrawerOpen}
+          activeSubTab={sudokuDrawerTab}
+          onChangeSubTab={setSudokuDrawerTab}
+          onClose={() => {
+            setSudokuDrawerOpen(false);
+            setTopTab(sudokuState.mode === 'learning' ? 'learn' : 'play');
+          }}
+          user={user}
+          onSignIn={() => {
+            signInWithGoogle().catch((err) => {
+              showToast(err instanceof Error ? err.message : 'Falha ao entrar com Google.');
+            });
+          }}
+          currentDifficulty={sudokuState.difficulty}
+          currentMode={sudokuState.mode}
+          onStartSudoku={handleStartSudoku}
+          cloudGames={sudokuCloudGames}
+          onResumeCloudGame={(g) => {
+            sudokuCompletedSavedRef.current = g.status === 'completed';
+            setSudokuStudyGame(null);
+            setSudokuGameId(g.id);
+            setSudokuSavedInCloud(true);
+            setSudokuState({
+              ...g.gameState,
+              notes: g.gameState.notes || {},
+            });
+            setSudokuHistory(g.history || []);
+            setSudokuUndoStack([]);
+            setSudokuSelectedCell(null);
+            setSudokuActiveHint(null);
+            setSudokuPaused(false);
+            showToast(`Sudoku (${getDifficultyMeta(g.difficulty).label}) restaurado da nuvem!`);
+          }}
+          onStudyCloudGame={(g) => {
+            setSudokuStudyGame({
+              title: getDifficultyMeta(g.difficulty).label,
+              history: g.history || [],
+              accuracy: g.accuracy,
+            });
+            setSudokuStudyIndex(g.history?.length || 0);
+            setSudokuActiveHint(null);
+          }}
+          onDeleteCloudGame={(id) => {
+            deleteCloudSudokuGame(id).catch(() => {});
+          }}
+          currentHistory={sudokuCurrentHistory}
+          accuracy={sudokuAccuracy}
+          isStudying={Boolean(sudokuStudyGame)}
+          studyIndex={sudokuStudyIndex}
+          onStudyJump={(idx) => {
+            if (!sudokuStudyGame) {
+              setSudokuStudyGame({
+                title: getDifficultyMeta(sudokuState.difficulty).label,
+                history: sudokuHistory,
+                accuracy: computeSudokuAccuracy(sudokuHistory),
+              });
+            }
+            setSudokuStudyIndex(idx);
+            setSudokuActiveHint(null);
+          }}
+          onContinueFromStudy={() => {
+            setSudokuStudyGame(null);
           }}
         />
 

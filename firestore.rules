@@ -656,5 +656,63 @@ service cloud.firestore {
         ]);
       allow delete: if isSignedIn() && isValidId(gameId) && existing().ownerId == request.auth.uid;
     }
+
+    function isValidSudokuGame(data, gameId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'mode', 'difficulty', 'status', 'result',
+          'resultReason', 'elapsedSec', 'mistakes', 'hintsUsed',
+          'filledCount', 'accuracy', 'gameState', 'history',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'mode', 'difficulty', 'status', 'result',
+          'resultReason', 'elapsedSec', 'mistakes', 'hintsUsed',
+          'filledCount', 'accuracy', 'gameState', 'history',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == gameId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.mode is string && data.mode in ['solo', 'learning']
+        && data.difficulty is string && data.difficulty in ['amateur', 'easy', 'intermediate', 'advanced', 'expert', 'pro']
+        && data.status is string && data.status in ['active', 'completed']
+        && data.result is string && data.result in ['ongoing', 'win', 'loss']
+        && data.resultReason is string && data.resultReason.size() <= 60
+        && data.elapsedSec is number && data.elapsedSec >= 0 && data.elapsedSec <= 86400
+        && data.mistakes is number && data.mistakes >= 0 && data.mistakes <= 100
+        && data.hintsUsed is number && data.hintsUsed >= 0 && data.hintsUsed <= 200
+        && data.filledCount is number && data.filledCount >= 0 && data.filledCount <= 81
+        && data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100
+        && data.gameState is map
+        && data.history is list && data.history.size() <= 300
+        && (data.history.size() == 0 || data.history[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /sudokuGames/{gameId} {
+      allow get: if isSignedIn() && isValidId(gameId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(gameId)
+        && isValidSudokuGame(incoming(), gameId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(gameId)
+        && isValidSudokuGame(incoming(), gameId)
+        && existing().ownerId == request.auth.uid
+        && existing().status == 'active'
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().mode == existing().mode
+        && incoming().difficulty == existing().difficulty
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'result', 'resultReason', 'elapsedSec', 'mistakes',
+          'hintsUsed', 'filledCount', 'accuracy', 'gameState', 'history', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(gameId) && existing().ownerId == request.auth.uid;
+    }
   }
 }
