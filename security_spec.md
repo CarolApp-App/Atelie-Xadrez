@@ -24,3 +24,5 @@
 12. Host attempting to join their own `/onlineMatches/m1` as `guestId` (`request.auth.uid == existing().hostId`).
 13. `quizGames/{gameId}` belongs exclusively to `ownerId == request.auth.uid`, enforces strict key/size bounds (`score <= 50000`, `totalQuestions <= 50`, `history.size() <= 50`), and terminally locks once `status == 'completed'`.
 14. `sudokuGames/{gameId}` belongs exclusively to `ownerId == request.auth.uid`, enforces strict key/size bounds (`difficulty` in 6 levels from `amateur` to `pro`, `filledCount <= 81`, `mistakes <= 100`, `hintsUsed <= 200`, `elapsedSec <= 86400`, `history.size() <= 300`), and terminally locks once `status == 'completed'`.
+15. `associationGames/{gameId}` belongs exclusively to `ownerId == request.auth.uid`, enforces strict key/size bounds (`difficulty` in 6 levels, `packId` in 5 packs, `movesUsed <= 500`, `mistakes <= 200`, `hintsUsed <= 200`, `completedCount <= 8`, `totalCategories <= 8`, `score <= 20000`, `elapsedSec <= 86400`, `history.size() <= 300`), stores tableau columns as a flat map (no nested arrays), and terminally locks once `status == 'completed'`.
+

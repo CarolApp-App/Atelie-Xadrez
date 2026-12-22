@@ -46,6 +46,12 @@ import type {
 } from '../types/gamao';
 import type { QuizAnalyzedStep, QuizGameRecord } from '../types/quiz';
 import type { SudokuAnalyzedMove, SudokuGameRecord } from '../types/sudoku';
+import type {
+  AssociationsAnalyzedMove,
+  AssociationsCard,
+  AssociationsGameRecord,
+  AssociationsGameState,
+} from '../types/associations';
 import { createInitialTrucoGame } from './trucoEngine';
 import { createInitialGamaoGame, getPipCount } from './gamaoEngine';
 
@@ -1481,6 +1487,175 @@ export async function deleteCloudSudokuGame(gameId: string): Promise<void> {
   const path = `sudokuGames/${gameId}`;
   try {
     await deleteDoc(doc(db, 'sudokuGames', gameId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ============================================================================
+// Solitaire Associations Cloud Persistence
+// ============================================================================
+
+function sanitizeAssociationsHistory(
+  history: AssociationsAnalyzedMove[]
+): AssociationsAnalyzedMove[] {
+  if (!Array.isArray(history)) return [];
+  return history.slice(-300).map((h, idx) => ({
+    stepNumber: Number.isFinite(h.stepNumber) ? h.stepNumber : idx + 1,
+    action: h.action,
+    cardLabel: clampStr(h.cardLabel || '', 60),
+    categoryTitle: clampStr(h.categoryTitle || '', 60),
+    fromLabel: clampStr(h.fromLabel || '', 32),
+    toLabel: clampStr(h.toLabel || '', 32),
+    isCorrect: Boolean(h.isCorrect),
+    usedHint: Boolean(h.usedHint),
+    comment: clampStr(h.comment || '', 260),
+    classification: h.classification || 'good',
+    elapsedSec: Math.max(0, Math.min(86400, Math.round(h.elapsedSec || 0))),
+  }));
+}
+
+function serializeAssociationsTableau(
+  tableau: AssociationsCard[][]
+): Record<string, AssociationsCard[]> {
+  const map: Record<string, AssociationsCard[]> = {};
+  (tableau || []).slice(0, 6).forEach((col, idx) => {
+    map[String(idx)] = Array.isArray(col) ? col : [];
+  });
+  return map;
+}
+
+function deserializeAssociationsTableau(
+  raw: AssociationsGameState & { tableauMap?: Record<string, AssociationsCard[]> }
+): AssociationsCard[][] {
+  if (Array.isArray(raw.tableau) && raw.tableau.length > 0) {
+    return raw.tableau;
+  }
+  const map = raw.tableauMap || {};
+  const keys = Object.keys(map)
+    .map((k) => Number(k))
+    .filter((n) => Number.isInteger(n) && n >= 0 && n < 8)
+    .sort((a, b) => a - b);
+  return keys.map((k) => (Array.isArray(map[String(k)]) ? map[String(k)] : []));
+}
+
+export async function saveCloudAssociationsGame(
+  game: AssociationsGameRecord,
+  isNew: boolean
+): Promise<void> {
+  const path = `associationGames/${game.id}`;
+  const ref = doc(db, 'associationGames', game.id);
+
+  // Store tableau as a flat map (`tableauMap`) because Firestore forbids nested arrays
+  const sanitizedState = {
+    packId: game.gameState.packId,
+    difficulty: game.gameState.difficulty,
+    mode: game.gameState.mode,
+    categories: (game.gameState.categories || []).slice(0, 8),
+    stock: (game.gameState.stock || []).slice(0, 60),
+    waste: (game.gameState.waste || []).slice(0, 60),
+    tableauMap: serializeAssociationsTableau(game.gameState.tableau),
+    foundations: (game.gameState.foundations || []).slice(0, 4),
+    completedCategoryIds: (game.gameState.completedCategoryIds || []).slice(0, 8),
+    movesUsed: Math.max(0, Math.min(500, Math.round(game.gameState.movesUsed || 0))),
+    maxMoves: Math.max(0, Math.min(500, Math.round(game.gameState.maxMoves || 0))),
+    mistakes: Math.max(0, Math.min(200, Math.round(game.gameState.mistakes || 0))),
+    hintsUsed: Math.max(0, Math.min(200, Math.round(game.gameState.hintsUsed || 0))),
+    score: Math.max(0, Math.min(20000, Math.round(game.gameState.score || 0))),
+    streak: Math.max(0, Math.min(500, Math.round(game.gameState.streak || 0))),
+    bestStreak: Math.max(0, Math.min(500, Math.round(game.gameState.bestStreak || 0))),
+    elapsedSec: Math.max(0, Math.min(86400, Math.round(game.gameState.elapsedSec || 0))),
+    status: game.gameState.status,
+  };
+
+  const sanitized: Record<string, unknown> = {
+    id: clampStr(game.id, BLUEPRINT_LIMITS.ID_MAX),
+    ownerId: clampStr(game.ownerId, BLUEPRINT_LIMITS.ID_MAX),
+    mode: game.mode,
+    difficulty: game.difficulty,
+    packId: game.packId,
+    status: game.status,
+    result: game.result,
+    resultReason: clampStr(game.resultReason || '', BLUEPRINT_LIMITS.REASON_MAX),
+    elapsedSec: Math.max(0, Math.min(86400, Math.round(game.elapsedSec || 0))),
+    movesUsed: Math.max(0, Math.min(500, Math.round(game.movesUsed || 0))),
+    mistakes: Math.max(0, Math.min(200, Math.round(game.mistakes || 0))),
+    hintsUsed: Math.max(0, Math.min(200, Math.round(game.hintsUsed || 0))),
+    completedCount: Math.max(0, Math.min(8, Math.round(game.completedCount || 0))),
+    totalCategories: Math.max(1, Math.min(8, Math.round(game.totalCategories || 1))),
+    score: Math.max(0, Math.min(20000, Math.round(game.score || 0))),
+    accuracy: Math.max(0, Math.min(100, Math.round(game.accuracy ?? 100))),
+    gameState: sanitizedState,
+    history: sanitizeAssociationsHistory(game.history),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (isNew) {
+      sanitized.createdAt = serverTimestamp();
+      await setDoc(ref, sanitized);
+    } else {
+      await updateDoc(ref, {
+        status: sanitized.status,
+        result: sanitized.result,
+        resultReason: sanitized.resultReason,
+        elapsedSec: sanitized.elapsedSec,
+        movesUsed: sanitized.movesUsed,
+        mistakes: sanitized.mistakes,
+        hintsUsed: sanitized.hintsUsed,
+        completedCount: sanitized.completedCount,
+        score: sanitized.score,
+        accuracy: sanitized.accuracy,
+        gameState: sanitized.gameState,
+        history: sanitized.history,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeUserAssociationsGames(
+  uid: string,
+  onData: (games: AssociationsGameRecord[]) => void
+): Unsubscribe {
+  const path = 'associationGames';
+  const q = query(
+    collection(db, 'associationGames'),
+    where('ownerId', '==', uid),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: AssociationsGameRecord[] = snapshot.docs.map((d) => {
+        const raw = d.data() as AssociationsGameRecord & {
+          updatedAt?: { toMillis?: () => number };
+          gameState: AssociationsGameState & { tableauMap?: Record<string, AssociationsCard[]> };
+        };
+        return {
+          ...raw,
+          gameState: {
+            ...raw.gameState,
+            tableau: deserializeAssociationsTableau(raw.gameState),
+          },
+          updatedAtMs: raw.updatedAt?.toMillis ? raw.updatedAt.toMillis() : Date.now(),
+        };
+      });
+      list.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+      onData(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function deleteCloudAssociationsGame(gameId: string): Promise<void> {
+  const path = `associationGames/${gameId}`;
+  try {
+    await deleteDoc(doc(db, 'associationGames', gameId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

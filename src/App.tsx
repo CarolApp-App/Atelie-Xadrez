@@ -24,6 +24,9 @@ import { QuizDrawer } from './components/QuizDrawer';
 import { SudokuBoard2D } from './components/SudokuBoard2D';
 import { SudokuCoachBar } from './components/SudokuCoachBar';
 import { SudokuDrawer } from './components/SudokuDrawer';
+import { AssociationsBoard2D } from './components/AssociationsBoard2D';
+import { AssociationsCoachBar } from './components/AssociationsCoachBar';
+import { AssociationsDrawer } from './components/AssociationsDrawer';
 import { chessAudio } from './services/audio';
 import {
   computeAccuracyFromMoves,
@@ -42,6 +45,7 @@ import {
   deleteCloudGame,
   deleteCloudQuizGame,
   deleteCloudSudokuGame,
+  deleteCloudAssociationsGame,
   deleteCloudTrucoGame,
   ensureUserProfile,
   findAndJoinGamaoMatchByCode,
@@ -53,6 +57,7 @@ import {
   saveCloudGame,
   saveCloudQuizGame,
   saveCloudSudokuGame,
+  saveCloudAssociationsGame,
   saveCloudTrucoGame,
   signInWithGoogle,
   signOutUser,
@@ -68,6 +73,7 @@ import {
   subscribeUserOnlineMatches,
   subscribeUserQuizGames,
   subscribeUserSudokuGames,
+  subscribeUserAssociationsGames,
   subscribeUserTrucoGames,
   subscribeUserTrucoOnlineMatches,
   updateOnlineMatchOutcome,
@@ -123,6 +129,16 @@ import {
   isSudokuSolved,
   removePeerNotes,
 } from './services/sudokuEngine';
+import {
+  applyAssociationsMove,
+  computeAssociationsAccuracy,
+  createInitialAssociationsGame,
+  drawOrRecycleStock,
+  findAssociationsHint,
+  findAutoDestination,
+  formatAssociationsTime,
+  getAssociationsDifficultyMeta,
+} from './services/associationsEngine';
 import type {
   AnalyzedMove,
   BoardTheme,
@@ -168,6 +184,17 @@ import type {
   SudokuHint,
   SudokuMode,
 } from './types/sudoku';
+import type {
+  AssociationsAnalyzedMove,
+  AssociationsDestination,
+  AssociationsDifficulty,
+  AssociationsGameRecord,
+  AssociationsGameState,
+  AssociationsHint,
+  AssociationsMode,
+  AssociationsPackId,
+  AssociationsSelection,
+} from './types/associations';
 
 const INITIAL_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const LOCAL_AUTOSAVE_KEY = 'atelier_xadrez_autosave_v1';
@@ -176,6 +203,7 @@ const GAMAO_AUTOSAVE_KEY = 'atelier_gamao_autosave_v1';
 const QUIZ_AUTOSAVE_KEY = 'atelier_quiz_autosave_v1';
 const QUIZ_CUSTOM_DECKS_KEY = 'atelier_quiz_custom_decks_v1';
 const SUDOKU_AUTOSAVE_KEY = 'atelier_sudoku_autosave_v1';
+const ASSOCIATIONS_AUTOSAVE_KEY = 'atelier_associations_autosave_v1';
 const ACTIVE_GAME_STORAGE_KEY = 'atelier_active_game_v1';
 
 function createTrucoGameId(): string {
@@ -192,6 +220,10 @@ function createQuizGameId(): string {
 
 function createSudokuGameId(): string {
   return `sudoku_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function createAssociationsGameId(): string {
+  return `assoc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
 const PIECE_WEIGHTS: Record<PieceType, number> = {
@@ -303,7 +335,7 @@ export default function App() {
   const [onlineMatches, setOnlineMatches] = useState<OnlineMatchRecord[]>([]);
 
   // UI & Visual Settings
-  const [activeGame, setActiveGame] = useState<'home' | 'chess' | 'truco' | 'gamao' | 'quiz' | 'sudoku'>(() => {
+  const [activeGame, setActiveGame] = useState<'home' | 'chess' | 'truco' | 'gamao' | 'quiz' | 'sudoku' | 'associations'>(() => {
     if (typeof window === 'undefined') return 'home';
     const params = new URLSearchParams(window.location.search);
     if (params.get('gamao')) return 'gamao';
@@ -456,6 +488,31 @@ export default function App() {
   const [sudokuStudyIndex, setSudokuStudyIndex] = useState(0);
   const sudokuCompletedSavedRef = useRef(false);
 
+  // Solitaire Associations State
+  const [assocGameId, setAssocGameId] = useState<string>(() => createAssociationsGameId());
+  const [assocSavedInCloud, setAssocSavedInCloud] = useState(false);
+  const [assocState, setAssocState] = useState<AssociationsGameState>(() =>
+    createInitialAssociationsGame('amateur', 'learning', 'mixed')
+  );
+  const [assocHistory, setAssocHistory] = useState<AssociationsAnalyzedMove[]>([]);
+  const [assocUndoStack, setAssocUndoStack] = useState<
+    Array<{ state: AssociationsGameState; historyLen: number }>
+  >([]);
+  const [assocSelection, setAssocSelection] = useState<AssociationsSelection | null>(null);
+  const [assocPaused, setAssocPaused] = useState(false);
+  const [assocActiveHint, setAssocActiveHint] = useState<AssociationsHint | null>(null);
+  const [assocShakeKey, setAssocShakeKey] = useState(0);
+  const [assocCloudGames, setAssocCloudGames] = useState<AssociationsGameRecord[]>([]);
+  const [assocDrawerOpen, setAssocDrawerOpen] = useState(false);
+  const [assocDrawerTab, setAssocDrawerTab] = useState<'new' | 'lessons' | 'history' | 'study'>('new');
+  const [assocStudyGame, setAssocStudyGame] = useState<{
+    title: string;
+    history: AssociationsAnalyzedMove[];
+    accuracy: number;
+  } | null>(null);
+  const [assocStudyIndex, setAssocStudyIndex] = useState(0);
+  const assocCompletedSavedRef = useRef(false);
+
   // Active Game State
   const [gameId, setGameId] = useState<string>(() => createGameId());
   const [isSavedInCloud, setIsSavedInCloud] = useState(false);
@@ -527,7 +584,7 @@ export default function App() {
   const trucoMyTurnRef = useRef(false);
   const gamaoMyTurnRef = useRef(false);
 
-  const handleSelectGame = useCallback((game: 'home' | 'chess' | 'truco' | 'gamao' | 'quiz' | 'sudoku') => {
+  const handleSelectGame = useCallback((game: 'home' | 'chess' | 'truco' | 'gamao' | 'quiz' | 'sudoku' | 'associations') => {
     setActiveGame(game);
     try {
       localStorage.setItem(ACTIVE_GAME_STORAGE_KEY, game);
@@ -687,6 +744,27 @@ export default function App() {
     } catch {
       // Ignore corrupted local Sudoku autosave
     }
+
+    try {
+      const rawAssoc = localStorage.getItem(ASSOCIATIONS_AUTOSAVE_KEY);
+      if (rawAssoc) {
+        const savedAssoc = JSON.parse(rawAssoc) as AssociationsGameRecord;
+        if (
+          savedAssoc &&
+          savedAssoc.gameState &&
+          Array.isArray(savedAssoc.gameState.tableau) &&
+          savedAssoc.gameState.tableau.length >= 4 &&
+          Array.isArray(savedAssoc.gameState.categories) &&
+          savedAssoc.status === 'active'
+        ) {
+          setAssocGameId(savedAssoc.id || createAssociationsGameId());
+          setAssocState({ ...savedAssoc.gameState, status: 'active' });
+          setAssocHistory(Array.isArray(savedAssoc.history) ? savedAssoc.history : []);
+        }
+      }
+    } catch {
+      // Ignore corrupted local Associations autosave
+    }
   }, []);
 
   // Firebase Auth Listener
@@ -721,6 +799,7 @@ export default function App() {
       setGamaoOnlineMatches([]);
       setQuizCloudGames([]);
       setSudokuCloudGames([]);
+      setAssocCloudGames([]);
       return;
     }
 
@@ -898,6 +977,10 @@ export default function App() {
       setSudokuCloudGames(games);
     });
 
+    const unsubAssocGames = subscribeUserAssociationsGames(user.uid, (games) => {
+      setAssocCloudGames(games);
+    });
+
     return () => {
       unsubGames();
       unsubOnline();
@@ -907,6 +990,7 @@ export default function App() {
       unsubGamaoOnline();
       unsubQuizGames();
       unsubSudokuGames();
+      unsubAssocGames();
     };
   }, [user, showToast]);
 
@@ -3238,6 +3322,303 @@ export default function App() {
       ] || null
     : null;
 
+  // ============================================================================
+  // Solitaire Associations Timer, Persistence & Handlers
+  // ============================================================================
+
+  useEffect(() => {
+    if (
+      activeGame !== 'associations' ||
+      assocPaused ||
+      assocStudyGame ||
+      assocState.status !== 'active'
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setAssocState((prev) => {
+        if (prev.status !== 'active') return prev;
+        return { ...prev, elapsedSec: prev.elapsedSec + 1 };
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [activeGame, assocPaused, assocStudyGame, assocState.status]);
+
+  const persistAssociationsGame = useCallback(
+    async (params: {
+      id: string;
+      nextState: AssociationsGameState;
+      nextHistory: AssociationsAnalyzedMove[];
+      isNewDoc: boolean;
+    }) => {
+      const accuracy = computeAssociationsAccuracy(params.nextHistory);
+      const isOver = params.nextState.status !== 'active';
+      const status: 'active' | 'completed' = isOver ? 'completed' : 'active';
+      const result: 'ongoing' | 'win' | 'loss' =
+        params.nextState.status === 'completed'
+          ? 'win'
+          : params.nextState.status === 'failed'
+            ? 'loss'
+            : 'ongoing';
+      const diffMeta = getAssociationsDifficultyMeta(params.nextState.difficulty);
+      const completedCount = params.nextState.completedCategoryIds.length;
+      const totalCategories = params.nextState.categories.length;
+      const resultReason =
+        params.nextState.status === 'completed'
+          ? `Concluído (${diffMeta.label}) · ${params.nextState.score} pts`
+          : params.nextState.status === 'failed'
+            ? `Fim dos movimentos (${completedCount}/${totalCategories})`
+            : '';
+
+      const record: AssociationsGameRecord = {
+        id: params.id,
+        ownerId: user?.uid || 'local_guest',
+        mode: params.nextState.mode,
+        difficulty: params.nextState.difficulty,
+        packId: params.nextState.packId,
+        status,
+        result,
+        resultReason,
+        elapsedSec: params.nextState.elapsedSec,
+        movesUsed: params.nextState.movesUsed,
+        mistakes: params.nextState.mistakes,
+        hintsUsed: params.nextState.hintsUsed,
+        completedCount,
+        totalCategories,
+        score: params.nextState.score,
+        accuracy,
+        gameState: params.nextState,
+        history: params.nextHistory,
+      };
+
+      try {
+        localStorage.setItem(ASSOCIATIONS_AUTOSAVE_KEY, JSON.stringify(record));
+      } catch {
+        // Ignore storage quota issues
+      }
+
+      if (user && !assocCompletedSavedRef.current) {
+        try {
+          await saveCloudAssociationsGame(record, params.isNewDoc);
+          setAssocSavedInCloud(true);
+          if (isOver) {
+            assocCompletedSavedRef.current = true;
+          }
+        } catch (err) {
+          console.error(err);
+        }
+      }
+    },
+    [user]
+  );
+
+  const handleStartAssociations = useCallback(
+    (params: {
+      difficulty: AssociationsDifficulty;
+      mode: AssociationsMode;
+      packId: AssociationsPackId;
+    }) => {
+      const nextState = createInitialAssociationsGame(
+        params.difficulty,
+        params.mode,
+        params.packId
+      );
+      const newId = createAssociationsGameId();
+      assocCompletedSavedRef.current = false;
+      setAssocGameId(newId);
+      setAssocSavedInCloud(false);
+      setAssocState(nextState);
+      setAssocHistory([]);
+      setAssocUndoStack([]);
+      setAssocSelection(null);
+      setAssocPaused(false);
+      setAssocActiveHint(null);
+      setAssocStudyGame(null);
+      setAssocStudyIndex(0);
+      setAssocDrawerOpen(false);
+      setTopTab(params.mode === 'learning' ? 'learn' : 'play');
+
+      try {
+        localStorage.removeItem(ASSOCIATIONS_AUTOSAVE_KEY);
+      } catch {
+        // Ignore
+      }
+      showToast(
+        `Associações · ${getAssociationsDifficultyMeta(params.difficulty).label}`
+      );
+    },
+    [showToast]
+  );
+
+  const executeAssociationsResult = useCallback(
+    (
+      outcome: ReturnType<typeof applyAssociationsMove>,
+      clearSelection = true
+    ) => {
+      const nextHistory = [...assocHistory, outcome.move];
+      if (outcome.valid) {
+        setAssocUndoStack((prev) => [
+          ...prev.slice(-80),
+          { state: assocState, historyLen: assocHistory.length },
+        ]);
+      } else {
+        setAssocShakeKey((k) => k + 1);
+      }
+
+      setAssocState(outcome.nextState);
+      setAssocHistory(nextHistory);
+      if (clearSelection || outcome.valid) {
+        setAssocSelection(null);
+      }
+      if (outcome.valid) {
+        setAssocActiveHint(null);
+      }
+
+      if (outcome.nextState.status === 'completed') {
+        chessAudio.playGameEnd(true);
+        showToast('Parabéns! Todas as categorias concluídas!');
+      } else if (outcome.nextState.status === 'failed') {
+        chessAudio.playGameEnd(false);
+        showToast('Limite de movimentos atingido.');
+      } else if (outcome.completedCategoryTitle) {
+        chessAudio.playHandWin();
+        showToast(`Categoria "${outcome.completedCategoryTitle}" concluída!`);
+      } else if (!outcome.valid) {
+        chessAudio.playCapture();
+        if (outcome.move.comment) showToast(outcome.move.comment);
+      } else {
+        chessAudio.playMove();
+      }
+
+      persistAssociationsGame({
+        id: assocGameId,
+        nextState: outcome.nextState,
+        nextHistory,
+        isNewDoc: !assocSavedInCloud,
+      }).catch(() => {});
+    },
+    [assocHistory, assocState, assocGameId, assocSavedInCloud, persistAssociationsGame, showToast]
+  );
+
+  const handleAssocDrop = useCallback(
+    (dest: AssociationsDestination) => {
+      if (!assocSelection || assocPaused || assocStudyGame || assocState.status !== 'active') return;
+      const outcome = applyAssociationsMove({
+        state: assocState,
+        selection: assocSelection,
+        destination: dest,
+        historyLen: assocHistory.length,
+      });
+      executeAssociationsResult(outcome, outcome.valid);
+    },
+    [assocSelection, assocPaused, assocStudyGame, assocState, assocHistory.length, executeAssociationsResult]
+  );
+
+  const handleAssocDoubleClick = useCallback(
+    (sel: AssociationsSelection) => {
+      if (assocPaused || assocStudyGame || assocState.status !== 'active') return;
+      const dest = findAutoDestination(assocState, sel);
+      if (!dest) {
+        setAssocSelection(sel);
+        return;
+      }
+      const outcome = applyAssociationsMove({
+        state: assocState,
+        selection: sel,
+        destination: dest,
+        historyLen: assocHistory.length,
+      });
+      executeAssociationsResult(outcome, true);
+    },
+    [assocPaused, assocStudyGame, assocState, assocHistory.length, executeAssociationsResult]
+  );
+
+  const handleAssocQuickAutoMove = useCallback(() => {
+    if (!assocSelection) return;
+    handleAssocDoubleClick(assocSelection);
+  }, [assocSelection, handleAssocDoubleClick]);
+
+  const handleAssocDrawStock = useCallback(() => {
+    if (assocPaused || assocStudyGame || assocState.status !== 'active') return;
+    const outcome = drawOrRecycleStock(assocState, assocHistory.length, false);
+    if (!outcome) return;
+    executeAssociationsResult(outcome, true);
+  }, [assocPaused, assocStudyGame, assocState, assocHistory.length, executeAssociationsResult]);
+
+  const handleAssocUndo = useCallback(() => {
+    if (
+      assocStudyGame ||
+      assocPaused ||
+      assocState.status !== 'active' ||
+      assocUndoStack.length === 0
+    ) {
+      return;
+    }
+    const last = assocUndoStack[assocUndoStack.length - 1];
+    setAssocUndoStack((prev) => prev.slice(0, -1));
+    setAssocState({ ...last.state, elapsedSec: assocState.elapsedSec });
+    setAssocHistory((prev) => prev.slice(0, last.historyLen));
+    setAssocSelection(null);
+    setAssocActiveHint(null);
+    chessAudio.playMove();
+  }, [assocStudyGame, assocPaused, assocState.status, assocState.elapsedSec, assocUndoStack]);
+
+  const handleAssocHint = useCallback(() => {
+    if (assocStudyGame || assocPaused || assocState.status !== 'active') return;
+    const hint = findAssociationsHint(assocState);
+    if (!hint) {
+      showToast('Nenhuma jogada sugerida disponível.');
+      return;
+    }
+    setAssocActiveHint(hint);
+    chessAudio.playCheck();
+  }, [assocStudyGame, assocPaused, assocState, showToast]);
+
+  const handleAssocApplyHint = useCallback(() => {
+    if (!assocActiveHint || assocPaused || assocStudyGame || assocState.status !== 'active') return;
+    if (assocActiveHint.source === 'stock') {
+      const outcome = drawOrRecycleStock(assocState, assocHistory.length, true);
+      if (outcome) executeAssociationsResult(outcome, true);
+      return;
+    }
+    if (
+      assocActiveHint.target !== undefined &&
+      assocActiveHint.targetIndex !== undefined
+    ) {
+      const sel: AssociationsSelection = {
+        source: assocActiveHint.source,
+        colIndex: assocActiveHint.sourceCol,
+        cardIndex: assocActiveHint.sourceCardIndex,
+      };
+      const outcome = applyAssociationsMove({
+        state: assocState,
+        selection: sel,
+        destination: {
+          target: assocActiveHint.target,
+          index: assocActiveHint.targetIndex,
+        },
+        historyLen: assocHistory.length,
+        usedHint: true,
+      });
+      executeAssociationsResult(outcome, true);
+    }
+  }, [assocActiveHint, assocPaused, assocStudyGame, assocState, assocHistory.length, executeAssociationsResult]);
+
+  const assocCurrentHistory = assocStudyGame ? assocStudyGame.history : assocHistory;
+  const assocLastMove = assocStudyGame
+    ? assocStudyIndex > 0
+      ? assocStudyGame.history[assocStudyIndex - 1] || null
+      : null
+    : assocHistory[assocHistory.length - 1] || null;
+  const assocAccuracy = assocStudyGame
+    ? assocStudyGame.accuracy
+    : computeAssociationsAccuracy(assocHistory);
+  const assocActiveStudyMove = assocStudyGame
+    ? assocStudyGame.history[
+        Math.max(0, Math.min(assocStudyGame.history.length - 1, assocStudyIndex - 1))
+      ] || null
+    : null;
+
   return (
     <ErrorBoundary>
       <div className="w-full min-h-[100dvh] lg:h-[100dvh] bg-[#0e1014] flex flex-col select-none">
@@ -3252,6 +3633,18 @@ export default function App() {
           onSelectGame={handleSelectGame}
           onSelectTab={(tab) => {
             setTopTab(tab);
+            if (activeGame === 'associations') {
+              if (tab === 'matches') {
+                setAssocDrawerTab('history');
+                setAssocDrawerOpen(true);
+              } else if (tab === 'learn') {
+                setAssocDrawerTab('lessons');
+                setAssocDrawerOpen(true);
+              } else {
+                setAssocDrawerOpen(false);
+              }
+              return;
+            }
             if (activeGame === 'sudoku') {
               if (tab === 'matches') {
                 setSudokuDrawerTab('history');
@@ -3371,80 +3764,40 @@ export default function App() {
           </div>
         )}
 
-        {/* Mobile Quick Switcher between Início, Xadrez, Truco, Gamão, Quiz & Sudoku (shown inside a game) */}
+        {/* Mobile Quick Switcher between Início & Games (horizontally scrollable for 7 clean items) */}
         {activeGame !== 'home' && (
           <div className="md:hidden w-full max-w-[min(96vw,540px)] mx-auto px-2.5 pt-2">
-            <div className="grid grid-cols-6 gap-1 p-1 rounded-xl bg-[#14171d] border border-white/10">
-              <button
-                type="button"
-                onClick={() => {
-                  handleSelectGame('home');
-                  setTopTab('play');
-                }}
-                className="min-h-[38px] rounded-lg text-[10px] font-medium text-[#a8a49c] hover:text-[#f3f1ec] transition-colors cursor-pointer"
-              >
-                Início
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectGame('chess')}
-                className={`min-h-[38px] rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
-                  activeGame === 'chess'
-                    ? 'bg-[#c89d54] text-[#0e1014]'
-                    : 'text-[#a8a49c] hover:text-[#f3f1ec]'
-                }`}
-              >
-                Xadrez
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectGame('truco')}
-                className={`min-h-[38px] rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
-                  activeGame === 'truco'
-                    ? 'bg-[#c89d54] text-[#0e1014]'
-                    : 'text-[#a8a49c] hover:text-[#f3f1ec]'
-                }`}
-              >
-                Truco
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectGame('gamao')}
-                className={`min-h-[38px] rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
-                  activeGame === 'gamao'
-                    ? 'bg-[#c89d54] text-[#0e1014]'
-                    : 'text-[#a8a49c] hover:text-[#f3f1ec]'
-                }`}
-              >
-                Gamão
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectGame('quiz')}
-                className={`min-h-[38px] rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
-                  activeGame === 'quiz'
-                    ? 'bg-[#c89d54] text-[#0e1014]'
-                    : 'text-[#a8a49c] hover:text-[#f3f1ec]'
-                }`}
-              >
-                Quiz
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectGame('sudoku')}
-                className={`min-h-[38px] rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
-                  activeGame === 'sudoku'
-                    ? 'bg-[#c89d54] text-[#0e1014]'
-                    : 'text-[#a8a49c] hover:text-[#f3f1ec]'
-                }`}
-              >
-                Sudoku
-              </button>
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-[#14171d] border border-white/10 overflow-x-auto">
+              {[
+                { id: 'home' as const, label: 'Início' },
+                { id: 'chess' as const, label: 'Xadrez' },
+                { id: 'truco' as const, label: 'Truco' },
+                { id: 'gamao' as const, label: 'Gamão' },
+                { id: 'quiz' as const, label: 'Quiz' },
+                { id: 'sudoku' as const, label: 'Sudoku' },
+                { id: 'associations' as const, label: 'Associações' },
+              ].map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    handleSelectGame(item.id);
+                    if (item.id === 'home') setTopTab('play');
+                  }}
+                  className={`min-h-[36px] px-3 rounded-lg text-[11px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    activeGame === item.id
+                      ? 'bg-[#c89d54] text-[#0e1014] font-semibold'
+                      : 'text-[#a8a49c] font-medium hover:text-[#f3f1ec]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
             </div>
           </div>
         )}
 
-        {/* Main Responsive Workspace: Home Hub, Xadrez, Truco, Gamão, Quiz OR Sudoku */}
+        {/* Main Responsive Workspace: Home Hub, Xadrez, Truco, Gamão, Quiz, Sudoku OR Associações */}
         {activeGame === 'home' ? (
           <HomeHub
             userId={user?.uid}
@@ -3470,6 +3823,11 @@ export default function App() {
             sudokuFilledCount={countFilledCells(sudokuState.board)}
             sudokuIsOver={sudokuState.status !== 'active'}
             sudokuHistoryCount={sudokuHistory.length}
+            assocDifficultyLabel={getAssociationsDifficultyMeta(assocState.difficulty).label}
+            assocCompletedCount={assocState.completedCategoryIds.length}
+            assocTotalCategories={assocState.categories.length}
+            assocIsOver={assocState.status !== 'active'}
+            assocHistoryCount={assocHistory.length}
             chessOnlineMatches={onlineMatches}
             trucoOnlineMatches={trucoOnlineMatches}
             gamaoOnlineMatches={gamaoOnlineMatches}
@@ -3478,6 +3836,7 @@ export default function App() {
             gamaoSavedCount={gamaoCloudGames.length}
             quizSavedCount={quizCloudGames.length}
             sudokuSavedCount={sudokuCloudGames.length}
+            assocSavedCount={assocCloudGames.length}
             onPlayChess={() => {
               handleSelectGame('chess');
               setTopTab('play');
@@ -3588,6 +3947,28 @@ export default function App() {
               handleSelectGame('sudoku');
               setSudokuDrawerTab('history');
               setSudokuDrawerOpen(true);
+              setTopTab('matches');
+            }}
+            onPlayAssociations={() => {
+              handleSelectGame('associations');
+              setAssocStudyGame(null);
+              setTopTab(assocState.mode === 'learning' ? 'learn' : 'play');
+            }}
+            onLearnAssociations={() => {
+              handleSelectGame('associations');
+              setAssocDrawerTab('lessons');
+              setAssocDrawerOpen(true);
+              setTopTab('learn');
+            }}
+            onNewAssociations={() => {
+              handleSelectGame('associations');
+              setAssocDrawerTab('new');
+              setAssocDrawerOpen(true);
+            }}
+            onHistoryAssociations={() => {
+              handleSelectGame('associations');
+              setAssocDrawerTab('history');
+              setAssocDrawerOpen(true);
               setTopTab('matches');
             }}
             onOpenChessOnlineMatch={(m) => {
@@ -4055,7 +4436,7 @@ export default function App() {
             />
           </aside>
         </main>
-        ) : (
+        ) : activeGame === 'sudoku' ? (
         <main className="flex-1 w-full max-w-6xl mx-auto px-2.5 sm:px-5 pt-2 pb-20 lg:pb-4 lg:py-4 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_370px] gap-3 lg:gap-7 items-start lg:overflow-y-auto">
           <section className="w-full max-w-[min(96vw,560px)] lg:max-w-[min(68vh,560px)] mx-auto">
             <SudokuBoard2D
@@ -4140,6 +4521,109 @@ export default function App() {
               onOpenLessons={() => {
                 setSudokuDrawerTab('lessons');
                 setSudokuDrawerOpen(true);
+              }}
+            />
+          </aside>
+        </main>
+        ) : (
+        <main className="flex-1 w-full max-w-6xl mx-auto px-2.5 sm:px-5 pt-2 pb-20 lg:pb-4 lg:py-4 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_370px] gap-3 lg:gap-7 items-start lg:overflow-y-auto">
+          <section className="w-full max-w-[min(98vw,740px)] lg:max-w-none mx-auto">
+            <AssociationsBoard2D
+              state={assocState}
+              selection={assocSelection}
+              onSelect={setAssocSelection}
+              onDropOnDestination={handleAssocDrop}
+              onDoubleClickCard={handleAssocDoubleClick}
+              onDrawStock={handleAssocDrawStock}
+              onUndo={handleAssocUndo}
+              canUndo={assocUndoStack.length > 0 && assocState.status === 'active'}
+              onRequestHint={handleAssocHint}
+              onQuickAutoMove={handleAssocQuickAutoMove}
+              activeHint={assocActiveHint}
+              shakeKey={assocShakeKey}
+              paused={assocPaused}
+              onTogglePause={() => setAssocPaused((p) => !p)}
+              theme={theme}
+              isStudying={Boolean(assocStudyGame)}
+              studyMove={assocActiveStudyMove}
+              onOpenNewGame={() => {
+                setAssocDrawerTab('new');
+                setAssocDrawerOpen(true);
+              }}
+              onOpenReview={() => {
+                setAssocDrawerTab('study');
+                setAssocDrawerOpen(true);
+              }}
+              onReplaySame={() =>
+                handleStartAssociations({
+                  difficulty: assocState.difficulty,
+                  mode: assocState.mode,
+                  packId: assocState.packId,
+                })
+              }
+              onStartNextDifficulty={(diff) =>
+                handleStartAssociations({
+                  difficulty: diff,
+                  mode: assocState.mode,
+                  packId: assocState.packId,
+                })
+              }
+              onSwitchToLearning={() =>
+                handleStartAssociations({
+                  difficulty: assocState.difficulty,
+                  mode: 'learning',
+                  packId: assocState.packId,
+                })
+              }
+              onExitStudy={() => setAssocStudyGame(null)}
+            />
+          </section>
+
+          <aside className="w-full max-w-[min(98vw,740px)] lg:max-w-none mx-auto">
+            <AssociationsCoachBar
+              mode={assocState.mode}
+              difficulty={assocState.difficulty}
+              packId={assocState.packId}
+              completedCount={assocState.completedCategoryIds.length}
+              totalCategories={assocState.categories.length}
+              movesUsed={assocState.movesUsed}
+              maxMoves={assocState.maxMoves}
+              mistakes={assocState.mistakes}
+              hintsUsed={assocState.hintsUsed}
+              score={assocState.score}
+              elapsedSec={assocState.elapsedSec}
+              accuracy={assocAccuracy}
+              status={assocState.status}
+              activeHint={assocActiveHint}
+              onApplyHint={handleAssocApplyHint}
+              onDismissHint={() => setAssocActiveHint(null)}
+              lastMove={assocLastMove}
+              isStudying={Boolean(assocStudyGame)}
+              studyTitle={assocStudyGame?.title || ''}
+              studyIndex={assocStudyIndex}
+              studyTotal={assocStudyGame?.history.length || 0}
+              onStudyStep={(idx) => setAssocStudyIndex(idx)}
+              onExitStudy={() => setAssocStudyGame(null)}
+              soundEnabled={soundEnabled}
+              onToggleSound={handleToggleSound}
+              onSelectQuickDifficulty={(diff) =>
+                handleStartAssociations({
+                  difficulty: diff,
+                  mode: assocState.mode,
+                  packId: assocState.packId,
+                })
+              }
+              onOpenNewGame={() => {
+                setAssocDrawerTab('new');
+                setAssocDrawerOpen(true);
+              }}
+              onOpenDetails={() => {
+                setAssocDrawerTab('study');
+                setAssocDrawerOpen(true);
+              }}
+              onOpenLessons={() => {
+                setAssocDrawerTab('lessons');
+                setAssocDrawerOpen(true);
               }}
             />
           </aside>
@@ -4590,6 +5074,73 @@ export default function App() {
           }}
           onContinueFromStudy={() => {
             setSudokuStudyGame(null);
+          }}
+        />
+
+        {/* Slide-Over Drawer / Mobile Bottom Sheet (Associações Solitário) */}
+        <AssociationsDrawer
+          open={assocDrawerOpen}
+          activeSubTab={assocDrawerTab}
+          onChangeSubTab={setAssocDrawerTab}
+          onClose={() => {
+            setAssocDrawerOpen(false);
+            setTopTab(assocState.mode === 'learning' ? 'learn' : 'play');
+          }}
+          user={user}
+          onSignIn={() => {
+            signInWithGoogle().catch((err) => {
+              showToast(err instanceof Error ? err.message : 'Falha ao entrar com Google.');
+            });
+          }}
+          currentDifficulty={assocState.difficulty}
+          currentMode={assocState.mode}
+          currentPackId={assocState.packId}
+          onStartAssociations={handleStartAssociations}
+          cloudGames={assocCloudGames}
+          onResumeCloudGame={(g) => {
+            assocCompletedSavedRef.current = g.status === 'completed';
+            setAssocStudyGame(null);
+            setAssocGameId(g.id);
+            setAssocSavedInCloud(true);
+            setAssocState(g.gameState);
+            setAssocHistory(g.history || []);
+            setAssocUndoStack([]);
+            setAssocSelection(null);
+            setAssocActiveHint(null);
+            setAssocPaused(false);
+            showToast(
+              `Associações (${getAssociationsDifficultyMeta(g.difficulty).label}) restaurado da nuvem!`
+            );
+          }}
+          onStudyCloudGame={(g) => {
+            setAssocStudyGame({
+              title: getAssociationsDifficultyMeta(g.difficulty).label,
+              history: g.history || [],
+              accuracy: g.accuracy,
+            });
+            setAssocStudyIndex(g.history?.length || 0);
+            setAssocActiveHint(null);
+          }}
+          onDeleteCloudGame={(id) => {
+            deleteCloudAssociationsGame(id).catch(() => {});
+          }}
+          currentHistory={assocCurrentHistory}
+          accuracy={assocAccuracy}
+          isStudying={Boolean(assocStudyGame)}
+          studyIndex={assocStudyIndex}
+          onStudyJump={(idx) => {
+            if (!assocStudyGame) {
+              setAssocStudyGame({
+                title: getAssociationsDifficultyMeta(assocState.difficulty).label,
+                history: assocHistory,
+                accuracy: computeAssociationsAccuracy(assocHistory),
+              });
+            }
+            setAssocStudyIndex(idx);
+            setAssocActiveHint(null);
+          }}
+          onContinueFromStudy={() => {
+            setAssocStudyGame(null);
           }}
         />
 

@@ -903,6 +903,112 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AssociationsGame": {
+      "title": "AssociationsGame",
+      "description": "Cloud auto-saved Solitaire Associations session with difficulty from Amador to Profissional and move history.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["solo", "learning"],
+          "maxLength": 24
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["amateur", "easy", "intermediate", "advanced", "expert", "pro"],
+          "maxLength": 24
+        },
+        "packId": {
+          "type": "string",
+          "enum": ["mixed", "nature_science", "culture_arts", "daily_life", "brazil_world"],
+          "maxLength": 32
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed"],
+          "maxLength": 24
+        },
+        "result": {
+          "type": "string",
+          "enum": ["ongoing", "win", "loss"],
+          "maxLength": 24
+        },
+        "resultReason": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "elapsedSec": {
+          "type": "number"
+        },
+        "movesUsed": {
+          "type": "number"
+        },
+        "mistakes": {
+          "type": "number"
+        },
+        "hintsUsed": {
+          "type": "number"
+        },
+        "completedCount": {
+          "type": "number"
+        },
+        "totalCategories": {
+          "type": "number"
+        },
+        "score": {
+          "type": "number"
+        },
+        "accuracy": {
+          "type": "number"
+        },
+        "gameState": {
+          "type": "object"
+        },
+        "history": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "mode",
+        "difficulty",
+        "packId",
+        "status",
+        "result",
+        "resultReason",
+        "elapsedSec",
+        "movesUsed",
+        "mistakes",
+        "hintsUsed",
+        "completedCount",
+        "totalCategories",
+        "score",
+        "accuracy",
+        "gameState",
+        "history",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -941,6 +1047,10 @@
     "/sudokuGames/{gameId}": {
       "schema": { "$ref": "#/entities/SudokuGame" },
       "description": "Auto-saved Sudoku games and post-game study history."
+    },
+    "/associationGames/{gameId}": {
+      "schema": { "$ref": "#/entities/AssociationsGame" },
+      "description": "Auto-saved Solitaire Associations games and post-game study history."
     }
   }
 }

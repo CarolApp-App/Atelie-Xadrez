@@ -7,6 +7,7 @@ import {
   Grid3X3,
   HelpCircle,
   History,
+  Layers,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
@@ -17,6 +18,7 @@ import trucoCardImg from '../assets/images/game_card_truco.jpg';
 import gamaoCardImg from '../assets/images/game_card_backgammon.jpg';
 import quizCardImg from '../assets/images/game_card_quiz.jpg';
 import sudokuCardImg from '../assets/images/game_card_sudoku.jpg';
+import associationsCardImg from '../assets/images/game_card_associations.jpg';
 import type { OnlineMatchRecord } from '../types/chess';
 import type { TrucoOnlineMatchRecord } from '../types/truco';
 import type { GamaoOnlineMatchRecord } from '../types/gamao';
@@ -45,6 +47,11 @@ interface HomeHubProps {
   sudokuFilledCount: number;
   sudokuIsOver: boolean;
   sudokuHistoryCount: number;
+  assocDifficultyLabel: string;
+  assocCompletedCount: number;
+  assocTotalCategories: number;
+  assocIsOver: boolean;
+  assocHistoryCount: number;
   chessOnlineMatches: OnlineMatchRecord[];
   trucoOnlineMatches: TrucoOnlineMatchRecord[];
   gamaoOnlineMatches: GamaoOnlineMatchRecord[];
@@ -53,6 +60,7 @@ interface HomeHubProps {
   gamaoSavedCount: number;
   quizSavedCount: number;
   sudokuSavedCount: number;
+  assocSavedCount: number;
   onPlayChess: () => void;
   onLearnChess: () => void;
   onNewChess: () => void;
@@ -73,6 +81,10 @@ interface HomeHubProps {
   onLearnSudoku: () => void;
   onNewSudoku: () => void;
   onHistorySudoku: () => void;
+  onPlayAssociations: () => void;
+  onLearnAssociations: () => void;
+  onNewAssociations: () => void;
+  onHistoryAssociations: () => void;
   onOpenChessOnlineMatch: (match: OnlineMatchRecord) => void;
   onOpenTrucoOnlineMatch: (match: TrucoOnlineMatchRecord) => void;
   onOpenGamaoOnlineMatch: (match: GamaoOnlineMatchRecord) => void;
@@ -103,6 +115,11 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   sudokuFilledCount,
   sudokuIsOver,
   sudokuHistoryCount,
+  assocDifficultyLabel,
+  assocCompletedCount,
+  assocTotalCategories,
+  assocIsOver,
+  assocHistoryCount,
   chessOnlineMatches,
   trucoOnlineMatches,
   gamaoOnlineMatches,
@@ -111,6 +128,7 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   gamaoSavedCount,
   quizSavedCount,
   sudokuSavedCount,
+  assocSavedCount,
   onPlayChess,
   onLearnChess,
   onNewChess,
@@ -131,6 +149,10 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   onLearnSudoku,
   onNewSudoku,
   onHistorySudoku,
+  onPlayAssociations,
+  onLearnAssociations,
+  onNewAssociations,
+  onHistoryAssociations,
   onOpenChessOnlineMatch,
   onOpenTrucoOnlineMatch,
   onOpenGamaoOnlineMatch,
@@ -141,12 +163,14 @@ export const HomeHub: React.FC<HomeHubProps> = ({
   const [gamaoImgFailed, setGamaoImgFailed] = useState(false);
   const [quizImgFailed, setQuizImgFailed] = useState(false);
   const [sudokuImgFailed, setSudokuImgFailed] = useState(false);
+  const [assocImgFailed, setAssocImgFailed] = useState(false);
 
   const hasOngoingChess = chessActiveMovesCount > 0 && !chessIsOver;
   const hasOngoingTruco = trucoHistoryCount > 0 && !trucoIsOver;
   const hasOngoingGamao = gamaoHistoryCount > 0 && !gamaoIsOver;
   const hasOngoingQuiz = quizHistoryCount > 0 && !quizIsOver;
   const hasOngoingSudoku = sudokuHistoryCount > 0 && !sudokuIsOver;
+  const hasOngoingAssoc = assocHistoryCount > 0 && !assocIsOver;
 
   const activeChessRooms = chessOnlineMatches.filter((m) => m.status !== 'completed');
   const activeTrucoRooms = trucoOnlineMatches.filter((m) => m.status !== 'completed');
@@ -633,6 +657,97 @@ export const HomeHub: React.FC<HomeHubProps> = ({
               </div>
             </div>
           </article>
+
+          {/* GAME CARD 6: ASSOCIAÇÕES SOLITÁRIO */}
+          <article className="group bg-[#14171d] border border-white/10 hover:border-[#c89d54]/45 rounded-2xl overflow-hidden flex flex-col transition-colors duration-200 shadow-2xl">
+            <button
+              type="button"
+              onClick={onPlayAssociations}
+              className="relative w-full aspect-[16/9] overflow-hidden bg-[#161c19] text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c89d54]"
+            >
+              {!assocImgFailed ? (
+                <img
+                  src={associationsCardImg}
+                  alt="Cartas artesanais de Associações Solitário organizadas em colunas sobre mesa de nogueira com coroas douradas"
+                  referrerPolicy="no-referrer"
+                  onError={() => setAssocImgFailed(true)}
+                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                />
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#162b22] via-[#171a22] to-[#0e1014]">
+                  <Layers className="w-9 h-9 text-[#e5c482]" />
+                  <span className="text-xs text-[#d6d2c9] mt-1">Paciência de Palavras</span>
+                </div>
+              )}
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-gradient-to-t from-[#14171d] via-[#14171d]/30 to-transparent"
+              />
+              <div className="absolute bottom-3 left-5 right-5 flex items-end justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-medium text-[#e5c482]">
+                    Paciência · Palavras e Categorias
+                  </div>
+                  <h2 className="font-display text-2xl font-semibold text-[#f3f1ec] leading-tight">
+                    Associações Solitário
+                  </h2>
+                </div>
+                {hasOngoingAssoc && (
+                  <span className="text-[11px] font-mono-tabular text-emerald-300 font-semibold whitespace-nowrap shrink-0">
+                    {assocDifficultyLabel} · {assocCompletedCount}/{assocTotalCategories}
+                  </span>
+                )}
+              </div>
+            </button>
+
+            <div className="p-5 flex-1 flex flex-col justify-between gap-5">
+              <div className="space-y-3">
+                <p className="text-xs sm:text-[13px] text-[#c7c3ba] leading-relaxed">
+                  Combine lógica de paciência com associação de ideias: ancore as cartas
+                  com coroa, agrupe palavras por tema, libere o monte e conclua todas as categorias.
+                </p>
+                <div className="text-[11px] text-[#8f8c84] flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span>6 Níveis</span>
+                  <span aria-hidden="true">·</span>
+                  <span>5 Pacotes Temáticos</span>
+                  <span aria-hidden="true">·</span>
+                  <span>37 Categorias</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Dicas Guiadas</span>
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-white/8 space-y-2.5">
+                <button
+                  type="button"
+                  onClick={onPlayAssociations}
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-[#c89d54] text-[#0e1014] text-xs sm:text-sm font-semibold hover:bg-[#d8ae66] active:scale-[0.99] transition-all flex items-center justify-between cursor-pointer"
+                >
+                  <span>{hasOngoingAssoc ? 'Continuar Associações' : 'Jogar Associações'}</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={onLearnAssociations}
+                    className="min-h-[42px] px-2.5 rounded-xl bg-[#1a1e26] border border-white/10 text-xs font-medium text-[#f3f1ec] hover:bg-white/10 flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                  >
+                    <GraduationCap className="w-3.5 h-3.5 text-[#c89d54]" />
+                    <span>Passos de Ensino</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onNewAssociations}
+                    className="min-h-[42px] px-2.5 rounded-xl bg-[#1a1e26] border border-white/10 text-xs font-medium text-[#f3f1ec] hover:bg-white/10 flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-[#c89d54]" />
+                    <span>Escolher Tema</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </article>
         </section>
 
         {/* Active Online Matches Strip (Shown whenever user has live rooms) */}
@@ -857,8 +972,26 @@ export const HomeHub: React.FC<HomeHubProps> = ({
 
           <button
             type="button"
-            onClick={onOpenAppModal}
+            onClick={onHistoryAssociations}
             className="text-left p-4 rounded-2xl bg-[#14171d] border border-white/10 hover:border-white/25 transition-colors flex items-start gap-3 cursor-pointer"
+          >
+            <Layers className="w-4 h-4 text-[#c89d54] shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-[#f3f1ec]">
+                Histórico de Associações
+              </div>
+              <div className="text-[11px] text-[#9d9a92] mt-1 leading-relaxed">
+                {assocSavedCount > 0
+                  ? `${assocSavedCount} partida(s) salva(s) para revisão.`
+                  : 'Retome mesas ou reveja cada associação.'}
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenAppModal}
+            className="text-left p-4 rounded-2xl bg-[#14171d] border border-white/10 hover:border-white/25 transition-colors flex items-start gap-3 cursor-pointer sm:col-span-2 lg:col-span-3"
           >
             <Smartphone className="w-4 h-4 text-[#c89d54] shrink-0 mt-0.5" />
             <div className="min-w-0">
@@ -866,7 +999,7 @@ export const HomeHub: React.FC<HomeHubProps> = ({
                 App iOS e Android
               </div>
               <div className="text-[11px] text-[#9d9a92] mt-1 leading-relaxed">
-                Instale no celular ou baixe os projetos nativos.
+                Instale no celular ou baixe os projetos nativos para jogar offline em qualquer lugar.
               </div>
             </div>
           </button>
